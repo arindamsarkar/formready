@@ -5186,3 +5186,156 @@ export const pomodoroState = (elapsedSec, workSec = 1500, breakSec = 300) => {
   const onWork = within < work;
   return { phase: onWork ? 'work' : 'break', round, remaining: onWork ? work - within : cycle - within };
 };
+
+/* ---------- audio editing (B19) ---------- */
+const b19buf = (length, channels, sampleRate) => new AudioBuffer({ length: Math.max(1, length), numberOfChannels: channels, sampleRate });
+const b19copy = (buf) => {
+  const out = b19buf(buf.length, buf.numberOfChannels, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).slice(0), c);
+  return out;
+};
+export const audioPeak = (buf) => {
+  let peak = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > peak) peak = v; }
+  }
+  return peak;
+};
+export function audioGain(buf, factor) {
+  const f = Math.max(0, Number(factor) || 0);
+  const out = b19copy(buf);
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const d = out.getChannelData(c);
+    for (let i = 0; i < d.length; i++) d[i] = Math.max(-1, Math.min(1, d[i] * f));
+  }
+  return out;
+}
+export function audioFade(buf, { inSec = 0, outSec = 0 } = {}) {
+  const out = b19copy(buf);
+  const sr = buf.sampleRate, len = buf.length;
+  const fin = Math.min(len, Math.max(0, Math.round((Number(inSec) || 0) * sr)));
+  const fout = Math.min(len, Math.max(0, Math.round((Number(outSec) || 0) * sr)));
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const d = out.getChannelData(c);
+    for (let i = 0; i < fin; i++) d[i] *= i / fin;
+    for (let i = 0; i < fout; i++) d[len - 1 - i] *= i / fout;
+  }
+  return out;
+}
+export function audioReverse(buf) {
+  const out = b19buf(buf.length, buf.numberOfChannels, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const src = buf.getChannelData(c), dst = out.getChannelData(c);
+    for (let i = 0; i < src.length; i++) dst[i] = src[src.length - 1 - i];
+  }
+  return out;
+}
+export function audioSpeed(buf, factor) {
+  const f = Number(factor);
+  if (!(f > 0)) throw new Error('The speed has to be more than zero.');
+  const len = Math.max(1, Math.round(buf.length / f));
+  const out = b19buf(len, buf.numberOfChannels, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const src = buf.getChannelData(c), dst = out.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      const pos = i * f, i0 = Math.floor(pos), frac = pos - i0;
+      const a = src[i0] || 0, b = src[i0 + 1] == null ? a : src[i0 + 1];
+      dst[i] = a + (b - a) * frac;
+    }
+  }
+  return out;
+}
+export function audioNormalise(buf, target = 0.95) {
+  const peak = audioPeak(buf);
+  if (!peak) return { audio: b19copy(buf), factor: 1, peak: 0 };
+  const factor = Math.min(50, target / peak);
+  return { audio: audioGain(buf, factor), factor, peak };
+}
+export function audioRemoveSilence(buf, { thresholdDb = -40, keepSec = 0.1 } = {}) {
+  const sr = buf.sampleRate, len = buf.length, ch = buf.numberOfChannels;
+  const thresh = Math.pow(10, (Number(thresholdDb) || -40) / 20);
+  const win = Math.max(1, Math.round(sr * 0.02));
+  const pad = Math.max(0, Math.round((Number(keepSec) || 0) * sr));
+  const ranges = [];
+  for (let start = 0; start < len; start += win) {
+    const end = Math.min(len, start + win);
+    let loud = false;
+    for (let c = 0; c < ch && !loud; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = start; i < end; i++) { if (Math.abs(d[i]) >= thresh) { loud = true; break; } }
+    }
+    if (!loud) continue;
+    const from = Math.max(0, start - pad), to = Math.min(len, end + pad);
+    const last = ranges[ranges.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else ranges.push([from, to]);
+  }
+  if (!ranges.length) return { audio: b19buf(1, ch, sr), removedSec: len / sr, keptSec: 0 };
+  const total = ranges.reduce((n, [a, b]) => n + (b - a), 0);
+  const out = b19buf(total, ch, sr);
+  let at = 0;
+  for (let c = 0; c < ch; c++) {
+    const src = buf.getChannelData(c), dst = out.getChannelData(c);
+    at = 0;
+    for (const [a, b] of ranges) { dst.set(src.slice(a, b), at); at += b - a; }
+  }
+  return { audio: out, removedSec: (len - total) / sr, keptSec: total / sr, pieces: ranges.length };
+}
+export function audioChannels(buf, mode) {
+  if (mode === 'mono') {
+    const out = b19buf(buf.length, 1, buf.sampleRate);
+    const dst = out.getChannelData(0);
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const src = buf.getChannelData(c);
+      for (let i = 0; i < src.length; i++) dst[i] += src[i] / buf.numberOfChannels;
+    }
+    return out;
+  }
+  if (buf.numberOfChannels >= 2) {
+    const out = b19buf(buf.length, 2, buf.sampleRate);
+    out.copyToChannel(buf.getChannelData(0).slice(0), 0);
+    out.copyToChannel(buf.getChannelData(1).slice(0), 1);
+    return out;
+  }
+  const out = b19buf(buf.length, 2, buf.sampleRate);
+  out.copyToChannel(buf.getChannelData(0).slice(0), 0);
+  out.copyToChannel(buf.getChannelData(0).slice(0), 1);
+  return out;
+}
+export function audioResample(buf, targetSr) {
+  const target = Math.max(1, Math.round(Number(targetSr) || buf.sampleRate));
+  if (target === buf.sampleRate) return b19copy(buf);
+  const ratio = buf.sampleRate / target;
+  const len = Math.max(1, Math.round(buf.length / ratio));
+  const out = b19buf(len, buf.numberOfChannels, target);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const src = buf.getChannelData(c), dst = out.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      const pos = i * ratio, i0 = Math.floor(pos), frac = pos - i0;
+      const a = src[i0] || 0, b = src[i0 + 1] == null ? a : src[i0 + 1];
+      dst[i] = a + (b - a) * frac;
+    }
+  }
+  return out;
+}
+export function audioJoin(buffers) {
+  const list = (buffers || []).filter(Boolean);
+  if (list.length < 2) throw new Error('Add at least two files to join.');
+  const sr = Math.max(...list.map((b) => b.sampleRate));
+  const chans = Math.max(...list.map((b) => b.numberOfChannels));
+  const parts = list.map((b) => {
+    let a = b;
+    if (b.sampleRate !== sr) a = audioResample(b, sr);
+    if (a.numberOfChannels < chans) a = audioChannels(a, chans === 1 ? 'mono' : 'stereo');
+    return a;
+  });
+  const total = parts.reduce((n, b) => n + b.length, 0);
+  const out = b19buf(total, chans, sr);
+  for (let c = 0; c < chans; c++) {
+    const dst = out.getChannelData(c);
+    let at = 0;
+    for (const b of parts) { dst.set(b.getChannelData(c).slice(0), at); at += b.length; }
+  }
+  return out;
+}

@@ -2117,22 +2117,80 @@ export const tools = [
     },
   },
   {
-    slug: 'audio-clip', cat: 'media', name: 'Cut or convert audio', nameBn: 'অডিও কাটুন বা বদলান', nameHi: 'ऑडियो काटें या बदलें',
-    desc: 'Take a section of an audio or video file and save it as a WAV.',
-    descBn: 'অডিও বা ভিডিওর একটা অংশ WAV-এ সেভ করুন।',
-    descHi: 'ऑडियो या वीडियो का एक हिस्सा WAV में सेव करें।',
-    accept: 'audio/*,video/*', multiple: false,
+    slug: 'audio-clip', cat: 'media', name: 'Edit audio', nameBn: 'অডিও সম্পাদনা', nameHi: 'ऑडियो संपादन',
+    desc: 'Cut a section, fade it in or out, change the volume or the speed, play it backwards, even out the loudness, cut the quiet gaps, switch mono or stereo, or join several files, saved as WAV.',
+    descBn: 'একটা অংশ কাটুন, শুরুতে বা শেষে ফেড করুন, আওয়াজ বা গতি বদলান, উল্টো চালান, জোরে-সমান করুন, চুপ থাকা অংশ বাদ দিন, মোনো বা স্টেরিও করুন, বা কয়েকটা ফাইল জোড়া দিন, WAV-এ সেভ হবে।',
+    descHi: 'एक हिस्सा काटें, शुरू या अंत में फ़ेड करें, आवाज़ या गति बदलें, उलटा चलाएँ, आवाज़ बराबर करें, खामोश हिस्से हटाएँ, मोनो या स्टीरियो करें, या कई फ़ाइलें जोड़ें, WAV में सेव होगा।',
+    accept: 'audio/*,video/*', multiple: true,
     fields: [
-      { name: 'start', label: 'Start (seconds)', type: 'number', value: 0 },
-      { name: 'end', label: 'End (seconds, blank = to the end)', type: 'number' },
+      { name: 'mode', label: 'What to do', type: 'select', wide: true, value: 'trim', options: [
+        { v: 'trim', label: 'Cut a section' },
+        { v: 'fade', label: 'Fade in and out' },
+        { v: 'volume', label: 'Make it louder or quieter' },
+        { v: 'speed', label: 'Change the speed' },
+        { v: 'reverse', label: 'Play it backwards' },
+        { v: 'normalise', label: 'Even out the loudness' },
+        { v: 'silence', label: 'Cut the quiet gaps' },
+        { v: 'channels', label: 'Mono or stereo' },
+        { v: 'join', label: 'Join files end to end' },
+      ] },
+      { name: 'start', label: 'Start (seconds)', type: 'number', value: 0, showFor: ['trim'] },
+      { name: 'end', label: 'End (seconds, blank = to the end)', type: 'number', showFor: ['trim'] },
+      { name: 'fadeIn', label: 'Fade in for (seconds)', type: 'number', value: 1, showFor: ['fade'] },
+      { name: 'fadeOut', label: 'Fade out for (seconds)', type: 'number', value: 1, showFor: ['fade'] },
+      { name: 'volume', label: 'Volume (100 = unchanged)', type: 'number', value: 150, showFor: ['volume'] },
+      { name: 'speed', label: 'Speed (100 = unchanged)', type: 'number', value: 125, showFor: ['speed'] },
+      { name: 'thresholdDb', label: 'Treat as quiet below (dB)', type: 'number', value: -40, showFor: ['silence'] },
+      { name: 'keepSec', label: 'Keep this much around each sound (seconds)', type: 'number', value: 0.1, showFor: ['silence'] },
+      { name: 'chans', label: 'Save as', type: 'select', value: 'mono', showFor: ['channels'], options: [{ v: 'mono', label: 'Mono (one channel)' }, { v: 'stereo', label: 'Stereo (two channels)' }] },
     ],
     warn: 'Output is WAV (uncompressed, large). MP3 encoding needs a paid or very heavy library, so it is left out on purpose.',
     async run({ files, opts }) {
+      const mode = opts.mode || 'trim';
+      if (mode === 'join') {
+        if (!files || files.length < 2) throw new Error('Add two or more files, in the order you want them joined.');
+        const bufs = [];
+        for (const f of files) bufs.push(await E.decodeAudioFile(f));
+        const joined = E.audioJoin(bufs);
+        const wav = E.audioToWav(joined);
+        return [out('joined.wav', E.toBlob(wav, 'audio/wav'), files.length + ' files · ' + joined.duration.toFixed(1) + 's · ' + E.fmtKB(wav.length))];
+      }
       const audio = await E.decodeAudioFile(files[0]);
-      const end = opts.end === '' || opts.end == null ? null : +opts.end;
-      const clip = E.sliceAudio(audio, { start: +opts.start || 0, end });
-      const wav = E.audioToWav(clip);
-      return [out(E.baseName(files[0].name) + '-clip.wav', E.toBlob(wav, 'audio/wav'), clip.duration.toFixed(1) + 's · ' + E.fmtKB(wav.length))];
+      let result = audio, note = '';
+      if (mode === 'trim') {
+        const end = opts.end === '' || opts.end == null ? null : +opts.end;
+        result = E.sliceAudio(audio, { start: +opts.start || 0, end });
+        note = 'cut · ';
+      } else if (mode === 'fade') {
+        result = E.audioFade(audio, { inSec: +opts.fadeIn || 0, outSec: +opts.fadeOut || 0 });
+        note = 'faded ' + (+opts.fadeIn || 0) + 's in, ' + (+opts.fadeOut || 0) + 's out · ';
+      } else if (mode === 'volume') {
+        const pct = +opts.volume || 100;
+        result = E.audioGain(audio, pct / 100);
+        note = 'volume ' + pct + '% · ';
+      } else if (mode === 'speed') {
+        const pct = +opts.speed || 100;
+        result = E.audioSpeed(audio, pct / 100);
+        note = 'speed ' + pct + '% · ';
+      } else if (mode === 'reverse') {
+        result = E.audioReverse(audio);
+        note = 'reversed · ';
+      } else if (mode === 'normalise') {
+        const r = E.audioNormalise(audio, 0.95);
+        result = r.audio;
+        note = r.peak ? 'loudness evened, peak was ' + Math.round(r.peak * 100) + '% · ' : 'already silent · ';
+      } else if (mode === 'silence') {
+        const r = E.audioRemoveSilence(audio, { thresholdDb: +opts.thresholdDb || -40, keepSec: +opts.keepSec || 0 });
+        result = r.audio;
+        note = 'took out ' + r.removedSec.toFixed(1) + 's of quiet · ';
+      } else if (mode === 'channels') {
+        result = E.audioChannels(audio, opts.chans === 'stereo' ? 'stereo' : 'mono');
+        note = (opts.chans === 'stereo' ? 'stereo' : 'mono') + ' · ';
+      } else {
+        throw new Error('Pick what to do first.');
+      }
+      const wav = E.audioToWav(result);
+      return [out(E.baseName(files[0].name) + '-' + mode + '.wav', E.toBlob(wav, 'audio/wav'), note + result.duration.toFixed(1) + 's · ' + E.fmtKB(wav.length))];
     },
   },
   /* ---------------- DEVELOPER TOOLS (B13) ---------------- */

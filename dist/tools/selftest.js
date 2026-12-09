@@ -1964,6 +1964,113 @@ await test('pomodoro rounds move from work to rest and back', async () => {
   return 'work, rest and the round count all move correctly';
 });
 
+await test('audio gain and evening out the loudness', async () => {
+  const mk = (fn, len = 4800, ch = 1, sr = 48000) => {
+    const b = new AudioBuffer({ length: len, numberOfChannels: ch, sampleRate: sr });
+    const d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = fn(i);
+    return b;
+  };
+  const quiet = mk((i) => Math.sin(i / 20) * 0.25);
+  const louder = E.audioGain(quiet, 2);
+  const peak = E.audioPeak(louder);
+  if (Math.abs(peak - 0.5) > 0.02) throw new Error('doubling the volume gave a peak of ' + peak.toFixed(3));
+  const even = E.audioNormalise(quiet, 0.95);
+  if (Math.abs(E.audioPeak(even.audio) - 0.95) > 0.02) throw new Error('after evening out the peak is ' + E.audioPeak(even.audio).toFixed(3));
+  if (Math.abs(even.factor - 3.8) > 0.1) throw new Error('the lift factor was ' + even.factor.toFixed(2));
+  const clipped = E.audioGain(quiet, 20);
+  if (E.audioPeak(clipped) > 1.0001) throw new Error('the sound went past full scale');
+  const silent = mk(() => 0);
+  if (E.audioNormalise(silent).factor !== 1) throw new Error('a silent file was amplified');
+  return 'volume, evening out and the full-scale limit all right';
+});
+
+await test('a fade comes up from nothing and back down', async () => {
+  const sr = 48000, len = sr;
+  const b = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: sr });
+  b.getChannelData(0).fill(1);
+  const faded = E.audioFade(b, { inSec: 0.1, outSec: 0.1 });
+  const d = faded.getChannelData(0);
+  if (Math.abs(d[0]) > 0.001) throw new Error('the first sample is ' + d[0]);
+  if (Math.abs(d[2400] - 0.5) > 0.02) throw new Error('halfway through the fade in it is ' + d[2400].toFixed(2));
+  if (Math.abs(d[24000] - 1) > 0.001) throw new Error('the middle was changed: ' + d[24000]);
+  if (Math.abs(d[len - 1]) > 0.001) throw new Error('the last sample is ' + d[len - 1]);
+  return 'up to full in a tenth of a second, flat in the middle, down to nothing';
+});
+
+await test('speed and backwards play change the shape, not the sound', async () => {
+  const sr = 48000, len = 4800;
+  const b = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: sr });
+  const d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = i / len;
+  const fast = E.audioSpeed(b, 2);
+  if (fast.length !== len / 2) throw new Error('twice the speed gave ' + fast.length + ' samples');
+  if (Math.abs(fast.duration - 0.05) > 0.001) throw new Error('twice the speed lasted ' + fast.duration);
+  const slow = E.audioSpeed(b, 0.5);
+  if (slow.length !== len * 2) throw new Error('half the speed gave ' + slow.length + ' samples');
+  const back = E.audioReverse(b);
+  if (Math.abs(back.getChannelData(0)[0] - d[len - 1]) > 1e-6) throw new Error('backwards did not start at the old end');
+  let threw = false;
+  try { E.audioSpeed(b, 0); } catch { threw = true; }
+  if (!threw) throw new Error('a zero speed was accepted');
+  return 'twice as fast is half as long, half as fast is twice as long, backwards flips the ends';
+});
+
+await test('the quiet gaps get cut out', async () => {
+  const sr = 48000, sec = sr;
+  const b = new AudioBuffer({ length: sec * 3, numberOfChannels: 1, sampleRate: sr });
+  const d = b.getChannelData(0);
+  for (let i = 0; i < sec; i++) d[i] = Math.sin(i / 30) * 0.6;
+  for (let i = sec * 2; i < sec * 3; i++) d[i] = Math.sin(i / 30) * 0.6;
+  const r = E.audioRemoveSilence(b, { thresholdDb: -40, keepSec: 0.1 });
+  if (r.removedSec < 0.6 || r.removedSec > 1) throw new Error('it took out ' + r.removedSec.toFixed(2) + 's');
+  if (r.pieces !== 2) throw new Error('it found ' + r.pieces + ' sound pieces');
+  if (Math.abs(r.keptSec - (3 - r.removedSec)) > 0.01) throw new Error('the kept and removed times do not add up');
+  const allQuiet = E.audioRemoveSilence(new AudioBuffer({ length: sec, numberOfChannels: 1, sampleRate: sr }), {});
+  if (allQuiet.keptSec !== 0) throw new Error('a silent file kept ' + allQuiet.keptSec + 's');
+  return 'about a second of quiet gone, two sound pieces kept';
+});
+
+await test('mono, stereo and joining files', async () => {
+  const sr = 48000, len = 480;
+  const two = new AudioBuffer({ length: len, numberOfChannels: 2, sampleRate: sr });
+  two.getChannelData(0).fill(1);
+  two.getChannelData(1).fill(0);
+  const mono = E.audioChannels(two, 'mono');
+  if (mono.numberOfChannels !== 1) throw new Error('mono kept ' + mono.numberOfChannels + ' channels');
+  if (Math.abs(mono.getChannelData(0)[0] - 0.5) > 1e-6) throw new Error('the mono mix is ' + mono.getChannelData(0)[0]);
+  const back = E.audioChannels(mono, 'stereo');
+  if (back.numberOfChannels !== 2) throw new Error('stereo gave ' + back.numberOfChannels + ' channels');
+  if (back.getChannelData(1)[0] !== back.getChannelData(0)[0]) throw new Error('the two sides differ');
+  const a = new AudioBuffer({ length: sr, numberOfChannels: 1, sampleRate: sr });
+  a.getChannelData(0).fill(0.2);
+  const c = new AudioBuffer({ length: 24000, numberOfChannels: 1, sampleRate: 24000 });
+  c.getChannelData(0).fill(0.4);
+  const joined = E.audioJoin([a, c]);
+  if (Math.abs(joined.duration - 2) > 0.01) throw new Error('joining two one second files gave ' + joined.duration.toFixed(2) + 's');
+  if (joined.sampleRate !== sr) throw new Error('the joined rate is ' + joined.sampleRate);
+  if (Math.abs(joined.getChannelData(0)[0] - 0.2) > 1e-6) throw new Error('the first file is not at the start');
+  let threw = false;
+  try { E.audioJoin([a]); } catch { threw = true; }
+  if (!threw) throw new Error('one file was accepted as a join');
+  return 'mono mixes, stereo copies, a slow file joins at the faster rate';
+});
+
+await test('a WAV goes out and comes back the same', async () => {
+  const sr = 44100, len = Math.round(sr * 0.2);
+  const b = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: sr });
+  const d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.sin((i / sr) * 2 * Math.PI * 440) * 0.5;
+  const wav = E.audioToWav(b);
+  if (String.fromCharCode(wav[0], wav[1], wav[2], wav[3]) !== 'RIFF') throw new Error('not a RIFF file');
+  const file = new File([wav], 'tone.wav', { type: 'audio/wav' });
+  const decoded = await E.decodeAudioFile(file);
+  if (Math.abs(decoded.duration - 0.2) > 0.01) throw new Error('it came back as ' + decoded.duration.toFixed(2) + 's');
+  const peak = E.audioPeak(decoded);
+  if (Math.abs(peak - 0.5) > 0.02) throw new Error('the level changed to ' + peak.toFixed(2));
+  return 'a 0.2 second tone survives the trip at the same level';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
