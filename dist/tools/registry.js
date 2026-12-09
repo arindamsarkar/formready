@@ -2061,14 +2061,15 @@ export const tools = [
     fields: [],
     live: (text) => {
       if (!text.trim()) return [{ label: 'Preview', value: '<p class="fine">Type a little HTML above and it runs here.</p>', html: true }];
-      const doc = '<!doctype html><meta charset="utf-8"><style>body{font:14px system-ui,sans-serif;margin:10px;color:#1c2024}</style>' + text;
+      const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; media-src data: blob:; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+      const doc = '<!doctype html><meta charset="utf-8">' + csp + '<style>body{font:14px system-ui,sans-serif;margin:10px;color:#1c2024}</style>' + text;
       const safe = doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
       return [{ label: 'Preview', value: '<iframe class="playframe" sandbox="allow-scripts allow-forms" srcdoc="' + safe + '"></iframe>', html: true }];
     },
     async run({ opts }) {
       const src = opts.text || '';
       if (!src.trim()) throw new Error('Type a little HTML first.');
-      const doc = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Playground page</title>\n<style>\nbody{font:16px/1.5 system-ui,sans-serif;margin:2rem;color:#1c2024}\n</style>\n</head>\n<body>\n' + src + '\n</body>\n</html>\n';
+      const doc = '<!doctype html>\n<!-- Exported from the FormReady playground. The sealed preview lived only inside the tool. Opened on its own, this file runs as an ordinary web page: it can load files and pictures from other sites and send things out, exactly like any other HTML file. -->\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Playground page</title>\n<style>\nbody{font:16px/1.5 system-ui,sans-serif;margin:2rem;color:#1c2024}\n</style>\n</head>\n<body>\n' + src + '\n</body>\n</html>\n';
       const blob = E.toBlob(new TextEncoder().encode(doc), 'text/html');
       return [out('playground.html', blob, 'ready to open in a browser · ' + E.fmtKB(blob.size))];
     },
