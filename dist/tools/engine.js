@@ -4299,3 +4299,248 @@ export function avatarImage({ img = null, name = '', bg = '#0f3d2e', ink = '#fff
   }
   return c;
 }
+
+/* ---------- business documents (B15) ---------- */
+
+export const DOC_TYPES = [
+  { v: 'invoice', label: 'Tax invoice', title: 'TAX INVOICE', numberLabel: 'Invoice number', dateLabel: 'Invoice date', secondLabel: 'Due date' },
+  { v: 'quote', label: 'Quote', title: 'QUOTATION', numberLabel: 'Quote number', dateLabel: 'Quote date', secondLabel: 'Valid until' },
+  { v: 'receipt', label: 'Receipt', title: 'RECEIPT', numberLabel: 'Receipt number', dateLabel: 'Date', secondLabel: 'Received on' },
+  { v: 'proforma', label: 'Proforma invoice', title: 'PROFORMA INVOICE', numberLabel: 'Proforma number', dateLabel: 'Date', secondLabel: 'Valid until' },
+  { v: 'credit-note', label: 'Credit note', title: 'CREDIT NOTE', numberLabel: 'Credit note number', dateLabel: 'Date', secondLabel: 'Against invoice' },
+  { v: 'purchase-order', label: 'Purchase order', title: 'PURCHASE ORDER', numberLabel: 'Order number', dateLabel: 'Order date', secondLabel: 'Delivery by' },
+  { v: 'packing-slip', label: 'Packing slip', title: 'PACKING SLIP', numberLabel: 'Slip number', dateLabel: 'Date', secondLabel: 'Order number', noMoney: true },
+];
+
+export function docType(key) {
+  const t = DOC_TYPES.find((d) => d.v === key);
+  if (!t) throw new Error('Pick what kind of document first.');
+  return t;
+}
+
+function isNumField(s) {
+  return /^-?\d{1,9}(\.\d{1,3})?$/.test(String(s).replace(/[Rs₹,\s]/g, ''));
+}
+
+export function parseItems(text) {
+  const lines = String(text == null ? '' : text).split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error('Add at least one line of items, like: A4 printing, 10, 5, 18');
+  const items = [];
+  for (const line of lines) {
+    const sep = line.includes('\t') ? '\t' : line.includes('|') ? '|' : ',';
+    const fields = line.split(sep).map((s) => s.trim());
+    const nums = [];
+    let i = fields.length - 1;
+    while (i >= 1 && nums.length < 3 && isNumField(fields[i])) { nums.unshift(Number(String(fields[i]).replace(/[Rs₹,\s]/g, ''))); i--; }
+    const desc = fields.slice(0, i + 1).join(sep === '\t' ? ' ' : sep).trim();
+    if (!desc) throw new Error('One line has numbers but no item name: ' + line.slice(0, 40));
+    let qty = 1, rate = 0, tax = 0;
+    if (nums.length === 3) { qty = nums[0]; rate = nums[1]; tax = nums[2]; }
+    else if (nums.length === 2) { qty = nums[0]; rate = nums[1]; }
+    else if (nums.length === 1) { qty = nums[0]; }
+    if (!(qty > 0)) throw new Error('Quantity has to be more than zero: ' + desc.slice(0, 40));
+    if (rate < 0) throw new Error('Rate cannot be negative: ' + desc.slice(0, 40));
+    if (tax < 0 || tax > 100) throw new Error('Tax percent should be between 0 and 100: ' + desc.slice(0, 40));
+    items.push({ desc, qty, rate, tax });
+  }
+  return items;
+}
+
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+export function docTotals(items, discount = 0) {
+  const rows = items.map((it) => {
+    const amount = round2(it.qty * it.rate);
+    return { ...it, amount, taxAmount: round2((amount * it.tax) / 100) };
+  });
+  const subtotal = round2(rows.reduce((s, r) => s + r.amount, 0));
+  const taxTotal = round2(rows.reduce((s, r) => s + r.taxAmount, 0));
+  const disc = round2(Math.max(0, Math.min(Number(discount) || 0, subtotal)));
+  return { rows, subtotal, taxTotal, discount: disc, total: round2(subtotal - disc + taxTotal) };
+}
+
+const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+function twoWords(n) {
+  if (n < 20) return ONES[n];
+  const t = Math.floor(n / 10), o = n % 10;
+  return TENS[t] + (o ? ' ' + ONES[o] : '');
+}
+
+function threeWords(n) {
+  const h = Math.floor(n / 100), r = n % 100;
+  return (h ? ONES[h] + ' hundred' + (r ? ' ' : '') : '') + (r ? twoWords(r) : '');
+}
+
+export function amountInWords(amount) {
+  const n = round2(amount);
+  if (!Number.isFinite(n) || n < 0) throw new Error('That amount cannot be written out.');
+  const rupees = Math.floor(n);
+  const paise = Math.round((n - rupees) * 100);
+  if (!rupees && !paise) return 'Zero rupees only';
+  const parts = [];
+  let left = rupees;
+  const crore = Math.floor(left / 10000000); left -= crore * 10000000;
+  const lakh = Math.floor(left / 100000); left -= lakh * 100000;
+  const thousand = Math.floor(left / 1000); left -= thousand * 1000;
+  if (crore) parts.push(threeWords(crore) + ' crore');
+  if (lakh) parts.push(twoWords(lakh) + ' lakh');
+  if (thousand) parts.push(twoWords(thousand) + ' thousand');
+  if (left) parts.push(threeWords(left));
+  let out = parts.join(' ').replace(/\s+/g, ' ').trim();
+  out = out.charAt(0).toUpperCase() + out.slice(1) + ' rupees';
+  if (paise) out += ' and ' + twoWords(paise) + ' paise';
+  return out + ' only';
+}
+
+function pdfSafe(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\u20b9]/g, 'Rs ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u2026]/g, '...')
+    .replace(/[^\t\n\r\x20-\x7e\xa0-\xff]/g, '?');
+}
+
+function pdfWrap(font, text, size, maxWidth) {
+  const words = pdfSafe(text).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (font.widthOfTextAtSize(test, size) > maxWidth && line) { lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+const money = (n) => (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export async function buildDocPdf({
+  type = 'invoice', number = '', date = '', second = '', fromName = '', fromAddress = '',
+  toName = '', toAddress = '', items = [], discount = 0, notes = '', terms = '',
+} = {}) {
+  const kind = docType(type);
+  const list = Array.isArray(items) ? items : parseItems(items);
+  if (!list.length) throw new Error('Add at least one item first.');
+  const t = docTotals(list, discount);
+  const doc = await L.PDFDocument.create();
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  const bold = await doc.embedFont(L.StandardFonts.HelveticaBold);
+  const PW = 595.28, PH = 841.89, M = 45;
+  const right = PW - M;
+  const grey = L.rgb(0.42, 0.46, 0.5), ink = L.rgb(0.09, 0.13, 0.16), line = L.rgb(0.8, 0.84, 0.87);
+  let page = doc.addPage([PW, PH]);
+  let y = PH - M;
+
+  const text = (s, x, yy, { size = 9.5, f = font, color = ink, align = 'left' } = {}) => {
+    const str = pdfSafe(s);
+    const w = f.widthOfTextAtSize(str, size);
+    page.drawText(str, { x: align === 'right' ? x - w : x, y: yy, size, font: f, color });
+    return w;
+  };
+
+  const header = () => {
+    page.drawRectangle({ x: M, y: y - 4, width: 6, height: 26, color: L.rgb(0.06, 0.42, 0.34) });
+    text(fromName || 'Your business', M + 14, y + 8, { size: 15, f: bold });
+    let ay = y - 10;
+    for (const l of pdfWrap(font, fromAddress, 9, 230).slice(0, 3)) { text(l, M + 14, ay, { size: 9, color: grey }); ay -= 11; }
+    text(kind.title, right, y + 10, { size: 12, f: bold, align: 'right' });
+    let ry = y - 6;
+    const rightRows = [
+      [kind.numberLabel, number || '-'],
+      [kind.dateLabel, date || '-'],
+      [kind.secondLabel, second || '-'],
+    ];
+    for (const [k, v] of rightRows) {
+      const vw = font.widthOfTextAtSize(pdfSafe(v), 9.5);
+      text(v, right, ry, { size: 9.5, align: 'right' });
+      text(k, right - vw - 8, ry, { size: 8.5, color: grey, align: 'right' });
+      ry -= 12;
+    }
+    y = Math.min(ay, ry) - 8;
+    page.drawLine({ start: { x: M, y }, end: { x: right, y }, thickness: 1, color: line });
+    y -= 22;
+    text(kind.v === 'purchase-order' || kind.v === 'packing-slip' ? 'Supplier' : 'Billed to', M, y, { size: 8.5, color: grey });
+    y -= 13;
+    text(toName || 'Customer name', M, y, { size: 10.5, f: bold });
+    y -= 12;
+    for (const l of pdfWrap(font, toAddress, 9, 240).slice(0, 3)) { text(l, M, y, { size: 9, color: grey }); y -= 11; }
+    y -= 12;
+  };
+
+  header();
+
+  const cols = kind.noMoney
+    ? [['Item', M, 'left'], ['Quantity', right, 'right']]
+    : [['Item', M, 'left'], ['Qty', 352, 'right'], ['Rate', 420, 'right'], ['Tax', 470, 'right'], ['Amount', right, 'right']];
+  const tableHead = () => {
+    page.drawRectangle({ x: M - 6, y: y - 4, width: right - M + 12, height: 18, color: L.rgb(0.94, 0.96, 0.97) });
+    for (const [label, x, align] of cols) text(label, x, y, { size: 8.5, f: bold, color: grey, align });
+    y -= 18;
+  };
+  tableHead();
+  const rowH = 17;
+  for (const r of t.rows) {
+    if (y < M + 210) {
+      page = doc.addPage([PW, PH]);
+      y = PH - M;
+      header();
+      tableHead();
+    }
+    const nameLines = pdfWrap(font, r.desc, 9.5, kind.noMoney ? right - M - 70 : 200);
+    text(nameLines[0], M, y, { size: 9.5 });
+    if (!kind.noMoney) {
+      text(String(r.qty), 352, y, { size: 9.5, align: 'right' });
+      text(money(r.rate), 420, y, { size: 9.5, align: 'right' });
+      text(r.tax ? r.tax + '%' : '-', 470, y, { size: 9.5, align: 'right' });
+      text(money(r.amount), right, y, { size: 9.5, align: 'right' });
+    } else {
+      text(String(r.qty), right, y, { size: 9.5, align: 'right' });
+    }
+    y -= 12;
+    for (const extra of nameLines.slice(1, 3)) { text(extra, M, y, { size: 9, color: grey }); y -= 11; }
+    y -= rowH - 12;
+    page.drawLine({ start: { x: M, y: y + 4 }, end: { x: right, y: y + 4 }, thickness: 0.5, color: L.rgb(0.9, 0.92, 0.94) });
+  }
+
+  if (!kind.noMoney) {
+    y -= 6;
+    const totalRow = (label, value, opts = {}) => {
+      const size = opts.size || 9.5;
+      text(label, 400, y, { size, color: opts.color || grey, f: opts.f || font, align: 'right' });
+      text(value, right, y, { size, f: opts.f || font, align: 'right' });
+      y -= opts.gap || 14;
+    };
+    totalRow('Subtotal', 'Rs ' + money(t.subtotal));
+    if (t.discount) totalRow('Discount', '- Rs ' + money(t.discount));
+    if (t.taxTotal) totalRow('Tax', 'Rs ' + money(t.taxTotal));
+    page.drawLine({ start: { x: 330, y: y + 9 }, end: { x: right, y: y + 9 }, thickness: 0.8, color: line });
+    totalRow('Total', 'Rs ' + money(t.total), { size: 12, f: bold, color: ink, gap: 20 });
+    for (const l of pdfWrap(bold, amountInWords(t.total), 9, right - M)) {
+      text(l, M, y, { size: 9, color: grey });
+      y -= 12;
+    }
+    y -= 6;
+  } else {
+    y -= 8;
+    const count = t.rows.reduce((s, r) => s + r.qty, 0);
+    text('Total items: ' + count, right, y, { size: 9.5, f: bold, align: 'right' });
+    y -= 18;
+  }
+
+  const block = (label, body) => {
+    if (!String(body || '').trim()) return;
+    y -= 6;
+    text(label, M, y, { size: 8.5, f: bold, color: grey });
+    y -= 12;
+    for (const l of pdfWrap(font, body, 9, right - M)) { text(l, M, y, { size: 9 }); y -= 12; }
+  };
+  block('Notes', notes);
+  block('Terms', terms);
+
+  return doc.save();
+}

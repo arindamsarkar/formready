@@ -1604,6 +1604,99 @@ await test('initials and profile pictures', async () => {
   return 'initials, round, square and the ring all drawn';
 });
 
+/* ---------- B15: business documents ---------- */
+
+await test('item lines are read', async () => {
+  const a = E.parseItems('A4 printing, 10, 5, 18\nLamination, 10, 2\nDesign charge, 1, 500, 0');
+  if (a.length !== 3) throw new Error('count: ' + a.length);
+  if (a[0].desc !== 'A4 printing' || a[0].qty !== 10 || a[0].rate !== 5 || a[0].tax !== 18) throw new Error('first: ' + JSON.stringify(a[0]));
+  if (a[1].rate !== 2 || a[1].tax !== 0) throw new Error('second: ' + JSON.stringify(a[1]));
+  const commas = E.parseItems('Binding, spiral, 5, 120, 12');
+  if (commas[0].desc !== 'Binding,spiral' || commas[0].qty !== 5 || commas[0].rate !== 120) throw new Error('commas: ' + JSON.stringify(commas[0]));
+  const tabs = E.parseItems('Colour copy\t3\t2.5\t18');
+  if (tabs[0].desc !== 'Colour copy' || tabs[0].rate !== 2.5) throw new Error('tabs: ' + JSON.stringify(tabs[0]));
+  const single = E.parseItems('Stapler, 4');
+  if (single[0].qty !== 4 || single[0].rate !== 0) throw new Error('single number: ' + JSON.stringify(single[0]));
+  let threw = false;
+  try { E.parseItems(''); } catch { threw = true; }
+  if (!threw) throw new Error('empty list accepted');
+  threw = false;
+  try { E.parseItems('Item, 0, 10'); } catch { threw = true; }
+  if (!threw) throw new Error('zero quantity accepted');
+  threw = false;
+  try { E.parseItems('Item, 2, 10, 200'); } catch { threw = true; }
+  if (!threw) throw new Error('tax over 100 accepted');
+  return 'plain, comma-in-name, tab and single-number lines all read';
+});
+
+await test('totals add up with tax and discount', async () => {
+  const items = E.parseItems('Printing, 10, 5, 18\nDesign, 1, 500, 0');
+  const t = E.docTotals(items, 50);
+  if (t.subtotal !== 550) throw new Error('subtotal: ' + t.subtotal);
+  if (t.taxTotal !== 9) throw new Error('tax: ' + t.taxTotal);
+  if (t.discount !== 50) throw new Error('discount: ' + t.discount);
+  if (t.total !== 509) throw new Error('total: ' + t.total);
+  const capped = E.docTotals(items, 99999);
+  if (capped.discount !== 550 || capped.total !== 9) throw new Error('cap: ' + JSON.stringify(capped));
+  const none = E.docTotals(E.parseItems('Item, 2, 100'), 0);
+  if (none.total !== 200) throw new Error('no tax: ' + none.total);
+  return 'subtotal, tax, discount and the total agree';
+});
+
+await test('amounts are written the Indian way', async () => {
+  const cases = [
+    [0, 'Zero rupees only'],
+    [1, 'One rupees only'],
+    [999, 'Nine hundred ninety nine rupees only'],
+    [1000, 'One thousand rupees only'],
+    [125000, 'One lakh twenty five thousand rupees only'],
+    [1234567.5, 'Twelve lakh thirty four thousand five hundred sixty seven rupees and fifty paise only'],
+    [10000000, 'One crore rupees only'],
+    [25000000, 'Two crore fifty lakh rupees only'],
+  ];
+  for (const [n, want] of cases) {
+    const got = E.amountInWords(n);
+    if (got !== want) throw new Error(n + ' gave "' + got + '", wanted "' + want + '"');
+  }
+  let threw = false;
+  try { E.amountInWords(-5); } catch { threw = true; }
+  if (!threw) throw new Error('negative amount accepted');
+  return 'lakh, crore and paise all read correctly';
+});
+
+await test('a document becomes a PDF', async () => {
+  const items = E.parseItems('A4 printing, 10, 5, 18\nDesign charge, 1, 500, 0');
+  const bytes = await E.buildDocPdf({
+    type: 'invoice', number: 'INV-2026-001', date: '2026-12-09', second: '2026-12-24',
+    fromName: 'Sarkar Printing Works', fromAddress: 'Station Road, Jhargram, West Bengal 721507',
+    toName: 'Rina Das', toAddress: 'College Road, Midpore 721101',
+    items, discount: 0, notes: 'Thank you.', terms: 'Payment within 15 days.',
+  });
+  if (!(bytes.length > 1200)) throw new Error('pdf too small: ' + bytes.length);
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') throw new Error('not a pdf');
+  const doc = await window.PDFLib.PDFDocument.load(bytes);
+  if (doc.getPageCount() < 1) throw new Error('no pages');
+  const page = doc.getPage(0);
+  const size = page.getSize();
+  if (Math.round(size.width) !== 595 || Math.round(size.height) !== 842) throw new Error('not A4: ' + size.width + 'x' + size.height);
+  return 'A4 PDF made, ' + bytes.length + ' bytes';
+});
+
+await test('every document type makes its own PDF', async () => {
+  const items = E.parseItems('Colour copy, 20, 3, 18');
+  const made = [];
+  for (const d of E.DOC_TYPES) {
+    const bytes = await E.buildDocPdf({ type: d.v, number: 'X-1', date: '2026-12-09', fromName: 'Shop', toName: 'Buyer', items });
+    if (!(bytes.length > 1000)) throw new Error(d.v + ' too small');
+    made.push(d.v);
+  }
+  if (made.length !== 7) throw new Error('type count: ' + made.length);
+  let threw = false;
+  try { await E.buildDocPdf({ type: 'nope', items }); } catch { threw = true; }
+  if (!threw) throw new Error('unknown document type accepted');
+  return 'invoice, quote, receipt, proforma, credit note, order and packing slip all made';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

@@ -2557,6 +2557,43 @@ export const tools = [
       return [out('profile-' + c.width + '.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
     },
   },
+  /* ---------------- BUSINESS DOCUMENTS (B15) ---------------- */
+  {
+    slug: 'doc-maker', cat: 'business', name: 'Invoice, quote or receipt', nameBn: 'ইনভয়েস, কোটেশন বা রসিদ', nameHi: 'इनवॉइस, कोटेशन या रसीद',
+    desc: 'Fill in your details and the items once, and get a clean A4 PDF: tax invoice, quote, receipt, proforma invoice, credit note, purchase order or packing slip. The total is written out in words the Indian way.',
+    descBn: 'একবার নিজের তথ্য ও জিনিসগুলো লিখুন, পরিষ্কার A4 PDF পান: ট্যাক্স ইনভয়েস, কোটেশন, রসিদ, প্রফর্মা, ক্রেডিট নোট, পারচেজ অর্ডার বা প্যাকিং স্লিপ। মোট টাকা কথায়ও লেখা থাকে।',
+    descHi: 'एक बार अपनी जानकारी और सामान लिखें, साफ A4 PDF पाएँ: टैक्स इनवॉइस, कोटेशन, रसीद, प्रोफ़ॉर्मा, क्रेडिट नोट, परचेज़ ऑर्डर या पैकिंग स्लिप। कुल रकम शब्दों में भी लिखी होती है।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'Items, one per line: name, quantity, rate, tax percent',
+    textPlaceholder: 'A4 printing, 10, 5, 18\nLamination, 10, 2, 18\nDesign charge, 1, 500, 0',
+    warn: 'The PDF writes amounts as "Rs" because the standard PDF fonts have no rupee sign. Nothing is uploaded, and there is no watermark.',
+    fields: [
+      { name: 'type', label: 'What kind of document', type: 'select', wide: true, value: 'invoice', options: E.DOC_TYPES.map((d) => ({ v: d.v, label: d.label })) },
+      { name: 'fromName', label: 'Your business name', type: 'text', placeholder: 'Sarkar Printing Works' },
+      { name: 'fromAddress', label: 'Your address', type: 'text', placeholder: 'Station Road, Jhargram, West Bengal 721507' },
+      { name: 'toName', label: 'Customer name', type: 'text', placeholder: 'Rina Das' },
+      { name: 'toAddress', label: 'Customer address', type: 'text', placeholder: 'College Road, Midnapore 721101' },
+      { name: 'number', label: 'Document number', type: 'text', placeholder: 'INV-2026-001' },
+      { name: 'date', label: 'Date (blank means today)', type: 'text', placeholder: '2026-12-09' },
+      { name: 'second', label: 'Due date or valid until', type: 'text', placeholder: '2026-12-24' },
+      { name: 'discount', label: 'Discount in rupees (optional)', type: 'number', placeholder: '0' },
+      { name: 'notes', label: 'Note to the customer (optional)', type: 'text' },
+      { name: 'terms', label: 'Terms (optional)', type: 'text', placeholder: 'Payment within 15 days. Goods once sold are not taken back.' },
+    ],
+    async run({ opts }) {
+      const items = E.parseItems(opts.text);
+      const kind = E.docType(opts.type);
+      const date = String(opts.date || '').trim() || new Date().toISOString().slice(0, 10);
+      const bytes = await E.buildDocPdf({
+        type: opts.type, number: opts.number, date, second: opts.second,
+        fromName: opts.fromName, fromAddress: opts.fromAddress, toName: opts.toName, toAddress: opts.toAddress,
+        items, discount: +opts.discount || 0, notes: opts.notes, terms: opts.terms,
+      });
+      const t = E.docTotals(items, +opts.discount || 0);
+      const name = kind.v + '-' + (String(opts.number || '').trim().replace(/[^A-Za-z0-9._-]+/g, '-') || 'document') + '.pdf';
+      return [out(name, E.toBlob(bytes, 'application/pdf'), items.length + ' item(s) · total Rs ' + t.total.toFixed(2) + ' · ' + E.fmtKB(bytes.length))];
+    },
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;
