@@ -3431,3 +3431,666 @@ export function download(data, name, type = 'application/octet-stream') {
 
 export function baseName(name = 'file') { return name.replace(/\.[^.]+$/, '') || 'file'; }
 export function extName(name = '') { const m = name.match(/\.([^.]+)$/); return m ? m[1].toLowerCase() : ''; }
+
+/* ---------- developer helpers (B13) ---------- */
+
+const b13pad = (x) => String(x).padStart(2, '0');
+const b13days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const b13months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+export function localStamp(d) {
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  return d.getFullYear() + '-' + b13pad(d.getMonth() + 1) + '-' + b13pad(d.getDate()) + ' ' +
+    b13pad(d.getHours()) + ':' + b13pad(d.getMinutes()) + ':' + b13pad(d.getSeconds()) +
+    ' (UTC' + sign + b13pad(Math.floor(Math.abs(off) / 60)) + ':' + b13pad(Math.abs(off) % 60) + ')';
+}
+
+export function relativeFrom(ms, now = Date.now()) {
+  const diff = ms - now, abs = Math.abs(diff);
+  if (abs < 45000) return 'right now';
+  let unit;
+  if (abs < 5400000) { const n = Math.round(abs / 60000); unit = n + (n === 1 ? ' minute' : ' minutes'); }
+  else if (abs < 172800000) { const n = Math.round(abs / 3600000); unit = n + (n === 1 ? ' hour' : ' hours'); }
+  else if (abs < 2592000000) { const n = Math.round(abs / 86400000); unit = n + (n === 1 ? ' day' : ' days'); }
+  else { const n = Math.round(abs / 2592000000); unit = n + (n === 1 ? ' month' : ' months'); }
+  return diff > 0 ? 'in ' + unit : unit + ' ago';
+}
+
+export function stampLine(d) {
+  return b13days[d.getDay()] + ', ' + d.getDate() + ' ' + b13months[d.getMonth()] + ' ' + d.getFullYear() +
+    ' at ' + b13pad(d.getHours()) + ':' + b13pad(d.getMinutes());
+}
+
+export function stampRows(d, now = Date.now()) {
+  const ms = d.getTime();
+  return [
+    ['Your time', localStamp(d)],
+    ['UTC', d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC')],
+    ['Day', b13days[d.getDay()] + ', ' + d.getDate() + ' ' + b13months[d.getMonth()] + ' ' + d.getFullYear()],
+    ['Unix seconds', String(Math.floor(ms / 1000))],
+    ['Unix milliseconds', String(ms)],
+    ['Compared with now', relativeFrom(ms, now)],
+  ];
+}
+
+export function epochToRows(input, now = Date.now()) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) throw new Error('Put a Unix timestamp in first, like 1765300000.');
+  if (!/^-?\d{1,16}$/.test(raw)) throw new Error('A Unix timestamp is only digits, like 1765300000 or 1765300000000.');
+  const n = Number(raw);
+  const ms = raw.replace('-', '').length >= 13 ? n : n * 1000;
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) throw new Error('That timestamp is too far away to read.');
+  return stampRows(d, now);
+}
+
+export function dateToRows(input, now = Date.now()) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) throw new Error('Put a date in first, like 2026-12-09 or 2026-12-09 21:30.');
+  let t = raw;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) t += 'T00:00:00';
+  else if (/^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(:\d{2})?$/.test(t)) t = t.replace(' ', 'T');
+  const d = new Date(t);
+  if (isNaN(d.getTime())) throw new Error('That date did not read. Try 2026-12-09, 2026-12-09 21:30 or 2026-12-09T21:30:00Z.');
+  return stampRows(d, now);
+}
+
+const B13_UA = [
+  [/Edg\/([\d.]+)/, 'Edge'], [/OPR\/([\d.]+)/, 'Opera'], [/SamsungBrowser\/([\d.]+)/, 'Samsung Internet'],
+  [/Firefox\/([\d.]+)/, 'Firefox'], [/Chrome\/([\d.]+)/, 'Chrome'], [/Version\/([\d.]+)[^)]*Safari/, 'Safari'],
+];
+
+export function parseUserAgent(ua) {
+  const s = String(ua == null ? '' : ua).trim();
+  if (!s) throw new Error('Paste a user agent string first.');
+  let browser = 'not one of the common ones', version = '';
+  for (const [re, label] of B13_UA) {
+    const m = s.match(re);
+    if (m) { browser = label; version = m[1].split('.')[0]; break; }
+  }
+  const android = s.match(/Android\s([\d.]+)/);
+  const os = /Windows NT 10/.test(s) ? 'Windows 10 or 11'
+    : /Windows NT 6\.3/.test(s) ? 'Windows 8.1'
+    : /Windows NT 6\.1/.test(s) ? 'Windows 7'
+    : /Windows/.test(s) ? 'Windows'
+    : android ? 'Android ' + android[1]
+    : /iPhone|iPad|iPod/.test(s) ? 'iOS'
+    : /Mac OS X/.test(s) ? 'macOS'
+    : /CrOS/.test(s) ? 'Chrome OS'
+    : /Linux/.test(s) ? 'Linux'
+    : 'not stated';
+  const engine = /Firefox\//.test(s) ? 'Gecko' : /AppleWebKit/.test(s) ? 'WebKit' : /Trident/.test(s) ? 'Trident' : 'not stated';
+  const device = /iPhone/.test(s) ? 'iPhone' : /iPad/.test(s) ? 'iPad' : /Android/.test(s) ? 'Android phone or tablet' : /Mobile/.test(s) ? 'phone' : 'desktop or laptop';
+  return [
+    ['Browser', browser + (version ? ' ' + version : '')],
+    ['Engine', engine],
+    ['Operating system', os],
+    ['Device', device],
+    ['Touch likely', /Mobile|Android|iPhone|iPad/.test(s) ? 'yes' : 'no'],
+    ['Full string', s],
+  ];
+}
+
+export function browserFacts() {
+  const n = navigator, s = screen;
+  const rows = [
+    ['Browser sends', n.userAgent],
+    ['Platform', n.platform || 'not stated'],
+    ['Languages', (n.languages && n.languages.length ? n.languages : [n.language]).join(', ')],
+    ['Time zone', (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || 'not stated'],
+    ['Screen', s.width + ' × ' + s.height + ', ' + (s.colorDepth || 24) + '-bit colour'],
+    ['Window', window.innerWidth + ' × ' + window.innerHeight],
+    ['Pixel ratio', String(window.devicePixelRatio || 1)],
+    ['CPU cores', n.hardwareConcurrency ? String(n.hardwareConcurrency) : 'not shared'],
+    ['Memory', n.deviceMemory ? 'about ' + n.deviceMemory + ' GB' : 'not shared'],
+    ['Touch points', String(n.maxTouchPoints || 0)],
+    ['Cookies allowed', n.cookieEnabled ? 'yes' : 'no'],
+    ['Do Not Track', n.doNotTrack === '1' ? 'on' : 'off'],
+  ];
+  if (n.connection && n.connection.effectiveType) rows.push(['Connection', n.connection.effectiveType + (n.connection.downlink ? ', about ' + n.connection.downlink + ' Mbps' : '')]);
+  return rows;
+}
+
+export function b64urlToText(part) {
+  const s = String(part).replace(/-/g, '+').replace(/_/g, '/');
+  const padded = s + '='.repeat((4 - (s.length % 4)) % 4);
+  let bin;
+  try { bin = atob(padded); } catch { throw new Error('This part is not base64 text.'); }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function jwtDecode(token, now = Date.now()) {
+  const raw = String(token == null ? '' : token).trim().replace(/^Bearer\s+/i, '');
+  if (!raw) throw new Error('Paste the token first.');
+  const parts = raw.split('.');
+  if (parts.length < 2) throw new Error('A token like this has three parts separated by dots. This one has ' + parts.length + '.');
+  let header, payload;
+  try { header = JSON.parse(b64urlToText(parts[0])); } catch { throw new Error('The first part did not read as JSON. Check the token was copied whole.'); }
+  try { payload = JSON.parse(b64urlToText(parts[1])); } catch { throw new Error('The middle part did not read as JSON. Check the token was copied whole.'); }
+  const when = (sec) => {
+    const d = new Date(Number(sec) * 1000);
+    return localStamp(d) + ' · ' + relativeFrom(d.getTime(), now);
+  };
+  const claims = [];
+  if (payload.iss != null) claims.push(['Issued by', String(payload.iss)]);
+  if (payload.sub != null) claims.push(['About', String(payload.sub)]);
+  if (payload.aud != null) claims.push(['For', Array.isArray(payload.aud) ? payload.aud.join(', ') : String(payload.aud)]);
+  if (payload.exp != null) claims.push(['Expires', when(payload.exp) + (Number(payload.exp) * 1000 < now ? ' · already expired' : ' · still valid')]);
+  if (payload.nbf != null) claims.push(['Starts working', when(payload.nbf)]);
+  if (payload.iat != null) claims.push(['Made at', when(payload.iat)]);
+  if (payload.jti != null) claims.push(['Token id', String(payload.jti)]);
+  return { header, payload, claims, signed: parts.length === 3 && !!parts[2], algorithm: header.alg || 'not stated' };
+}
+
+export function inspectToken(text) {
+  const s = String(text == null ? '' : text).trim();
+  if (!s) throw new Error('Paste the token or key first.');
+  if (/\s/.test(s)) throw new Error('A token has no spaces in it, so this looks like more than one word.');
+  const classes = { lower: 0, upper: 0, digits: 0, symbols: 0 };
+  for (const ch of s) {
+    if (/[a-z]/.test(ch)) classes.lower++;
+    else if (/[A-Z]/.test(ch)) classes.upper++;
+    else if (/[0-9]/.test(ch)) classes.digits++;
+    else classes.symbols++;
+  }
+  const pool = (classes.lower ? 26 : 0) + (classes.upper ? 26 : 0) + (classes.digits ? 10 : 0) + (classes.symbols ? 33 : 0);
+  const bits = Math.round(s.length * Math.log2(pool || 1));
+  const shapes = [];
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) shapes.push('UUID');
+  if (/^ey[A-Za-z0-9_-]+\.ey[A-Za-z0-9_-]+\./.test(s)) shapes.push('JWT');
+  if (/^[0-9a-f]{32}$/i.test(s)) shapes.push('32-character hex, like an MD5 hash');
+  if (/^[0-9a-f]{40}$/i.test(s)) shapes.push('40-character hex, like a SHA-1 hash');
+  if (/^[0-9a-f]{64}$/i.test(s)) shapes.push('64-character hex, like a SHA-256 hash');
+  if (/^(AKIA|ASIA)[0-9A-Z]{16}$/.test(s)) shapes.push('AWS access key id');
+  if (/^(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})$/.test(s)) shapes.push('GitHub token');
+  if (/^(sk|pk|rk)_(live|test)_[A-Za-z0-9]{10,}$/.test(s)) shapes.push('Stripe key');
+  if (/^xox[baprs]-[A-Za-z0-9-]{10,}$/.test(s)) shapes.push('Slack token');
+  if (/^AIza[0-9A-Za-z_-]{35}$/.test(s)) shapes.push('Google API key');
+  const verdict = bits < 40 ? 'weak for a secret' : bits < 70 ? 'okay for a short-lived token' : bits < 100 ? 'strong' : 'very strong';
+  return { length: s.length, classes, pool, bits, shapes, verdict, repeated: /(.)\1{3,}/.test(s) };
+}
+
+export function unifiedDiff(a, b, context = 3) {
+  const rows = textDiff(a, b);
+  const items = [];
+  let aLine = 1, bLine = 1;
+  for (const r of rows) {
+    items.push({ type: r.type, text: r.text, a: r.type === 'add' ? null : aLine, b: r.type === 'del' ? null : bLine });
+    if (r.type !== 'add') aLine++;
+    if (r.type !== 'del') bLine++;
+  }
+  const changed = [];
+  items.forEach((it, i) => { if (it.type !== 'same') changed.push(i); });
+  if (!changed.length) return 'No differences. The two texts match line for line.\n';
+  const groups = [];
+  for (const idx of changed) {
+    const last = groups[groups.length - 1];
+    if (last && idx - last[last.length - 1] <= context * 2 + 1) last.push(idx);
+    else groups.push([idx]);
+  }
+  const out = [];
+  for (const g of groups) {
+    const start = Math.max(0, g[0] - context), end = Math.min(items.length - 1, g[g.length - 1] + context);
+    const slice = items.slice(start, end + 1);
+    const firstA = slice.find((s) => s.a != null), firstB = slice.find((s) => s.b != null);
+    const aStart = firstA ? firstA.a : 0, bStart = firstB ? firstB.b : 0;
+    const aCount = slice.filter((s) => s.type !== 'add').length;
+    const bCount = slice.filter((s) => s.type !== 'del').length;
+    out.push('@@ -' + aStart + ',' + aCount + ' +' + bStart + ',' + bCount + ' @@');
+    for (const s of slice) out.push((s.type === 'same' ? ' ' : s.type === 'add' ? '+' : '-') + s.text);
+  }
+  return out.join('\n') + '\n';
+}
+
+function b13rand(seed) {
+  let a = (Number(seed) || 1) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const MOCK_FIRST = ['Aarav', 'Meera', 'Rohan', 'Priya', 'Kabir', 'Ananya', 'Vikram', 'Sneha', 'Dev', 'Ishita', 'Arjun', 'Nisha', 'Farhan', 'Tara', 'Omkar', 'Lakshmi', 'Yusuf', 'Divya', 'Nikhil', 'Ritu', 'Sam', 'Nora', 'Marco', 'Lena'];
+const MOCK_LAST = ['Sharma', 'Iyer', 'Patel', 'Nair', 'Bose', 'Menon', 'Gupta', 'Rao', 'Khan', 'Das', 'Verma', 'Joshi', 'Pillai', 'Reddy', 'Singh', 'Kulkarni', 'Ahmed', 'Shetty', 'Silva', 'Weber', 'Tanaka', 'Kaur'];
+const MOCK_CITY = ['Kolkata', 'Mumbai', 'Bengaluru', 'Delhi', 'Chennai', 'Hyderabad', 'Pune', 'Jaipur', 'Lucknow', 'Kochi', 'Ahmedabad', 'Guwahati', 'Bhopal', 'Nagpur', 'Indore', 'Surat'];
+const MOCK_ITEM = ['Steel bottle', 'Desk lamp', 'Cotton shirt', 'Notebook set', 'Phone stand', 'Canvas bag', 'Wall clock', 'Tea sampler', 'Desk organiser', 'USB cable'];
+const MOCK_COMPANY = ['Blue Harbor', 'Northline', 'Sundial Works', 'Rivet Labs', 'Green Ferry', 'Pallet Co', 'Orbit Studio', 'Cedar Point'];
+const MOCK_STATUS = ['paid', 'pending', 'shipped', 'refunded', 'cancelled'];
+const MOCK_SUBJECT = ['Cannot log in', 'Invoice copy needed', 'Wrong address on order', 'Refund not received', 'Reset link expired'];
+
+export function mockData({ preset = 'people', rows = 10, seed = 1, format = 'csv' } = {}) {
+  const rand = b13rand(seed);
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const int = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
+  const n = Math.min(200, Math.max(1, Math.floor(Number(rows)) || 10));
+  const day = () => {
+    const d = new Date(Date.now() - int(0, 400) * 86400000);
+    return d.getFullYear() + '-' + b13pad(d.getMonth() + 1) + '-' + b13pad(d.getDate());
+  };
+  const person = () => { const f = pick(MOCK_FIRST), l = pick(MOCK_LAST); return { f, l, name: f + ' ' + l }; };
+  const data = [];
+  for (let i = 0; i < n; i++) {
+    const p = person();
+    if (preset === 'orders') {
+      data.push({
+        order_id: 'ORD-' + (1000 + i + int(0, 9)),
+        date: day(),
+        customer: p.name,
+        item: pick(MOCK_ITEM),
+        amount: (int(199, 4999) / 100).toFixed(2),
+        status: pick(MOCK_STATUS),
+      });
+    } else if (preset === 'companies') {
+      const co = pick(MOCK_COMPANY) + ' ' + (i + 1);
+      data.push({
+        company: co,
+        domain: co.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.example',
+        city: pick(MOCK_CITY),
+        people: String(int(2, 400)),
+        founded: String(int(1985, 2024)),
+      });
+    } else if (preset === 'tickets') {
+      data.push({
+        ticket_id: 'TCK-' + (500 + i),
+        opened: day(),
+        subject: pick(MOCK_SUBJECT),
+        raised_by: p.name,
+        priority: pick(['low', 'normal', 'high']),
+        status: pick(['open', 'waiting', 'closed']),
+      });
+    } else {
+      data.push({
+        name: p.name,
+        email: (p.f + '.' + p.l + (i + 1) + '@example.com').toLowerCase(),
+        phone: '+91 9' + String(int(100000000, 999999999)),
+        city: pick(MOCK_CITY),
+        joined: day(),
+      });
+    }
+  }
+  const cols = Object.keys(data[0]);
+  if (format === 'json') return { text: JSON.stringify(data, null, 2) + '\n', cols, count: n };
+  const cell = (v) => (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+  const text = [cols.join(',')].concat(data.map((row) => cols.map((c) => cell(row[c])).join(','))).join('\n') + '\n';
+  return { text, cols, count: n };
+}
+
+export function shortIds({ count = 5, length = 12, alphabet = 'url' } = {}) {
+  const pools = {
+    url: 'abcdefghijkmnopqrstuvwxyz23456789',
+    mixed: 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789',
+    digits: '0123456789',
+    hex: '0123456789abcdef',
+  };
+  const pool = pools[alphabet] || pools.url;
+  const n = Math.min(200, Math.max(1, Math.floor(Number(count)) || 5));
+  const len = Math.min(64, Math.max(4, Math.floor(Number(length)) || 12));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(len));
+    let s = '';
+    for (let j = 0; j < len; j++) s += pool[bytes[j] % pool.length];
+    out.push(s);
+  }
+  return out;
+}
+
+const GITIGNORE_SETS = {
+  node: ['# Node', 'node_modules/', 'npm-debug.log*', 'yarn-error.log*', '.pnpm-store/', 'coverage/'],
+  python: ['# Python', '__pycache__/', '*.py[cod]', '.venv/', 'venv/', '*.egg-info/', '.pytest_cache/'],
+  macos: ['# macOS', '.DS_Store', '._*'],
+  windows: ['# Windows', 'Thumbs.db', 'Desktop.ini'],
+  vscode: ['# Editors', '.vscode/', '*.code-workspace'],
+  jetbrains: ['# JetBrains', '.idea/', '*.iml'],
+  java: ['# Java', '*.class', 'target/', '*.jar'],
+  go: ['# Go', '*.exe', '*.test', 'vendor/'],
+  rust: ['# Rust', 'target/'],
+  php: ['# PHP', 'vendor/', 'composer.lock'],
+  dotenv: ['# Secrets', '.env', '.env.*', '!.env.example'],
+  logs: ['# Logs and temp files', '*.log', 'tmp/', '*.tmp'],
+};
+
+export function gitignoreFor(keys) {
+  const list = Array.isArray(keys) ? keys : String(keys || '').split(',');
+  const picked = list.map((k) => String(k).trim()).filter((k) => GITIGNORE_SETS[k]);
+  if (!picked.length) throw new Error('Tick at least one kind of project first.');
+  return picked.map((k) => GITIGNORE_SETS[k].join('\n')).join('\n\n') + '\n';
+}
+
+export const COMMIT_TYPES = ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert'];
+
+export function conventionalCommit({ type = 'feat', scope = '', subject = '', body = '', breaking = false } = {}) {
+  const t = String(type).trim();
+  if (!COMMIT_TYPES.includes(t)) throw new Error('Type must be one of: ' + COMMIT_TYPES.join(', ') + '.');
+  let s = String(subject == null ? '' : subject).trim().replace(/\s+/g, ' ');
+  if (!s) throw new Error('Write the short description of the change.');
+  if (s.length > 72) throw new Error('Keep the description under 72 characters. This one is ' + s.length + '.');
+  s = s.replace(/[.!]+$/, '');
+  s = s.charAt(0).toLowerCase() + s.slice(1);
+  const sc = String(scope == null ? '' : scope).trim().replace(/\s+/g, '-');
+  const head = t + (sc ? '(' + sc + ')' : '') + (breaking ? '!' : '') + ': ' + s;
+  const parts = [head];
+  const b = String(body == null ? '' : body).trim();
+  if (b) parts.push('', b);
+  if (breaking) parts.push('', 'BREAKING CHANGE: ' + (b ? b.split('\n')[0] : s));
+  return parts.join('\n') + '\n';
+}
+
+export function checkCommit(message) {
+  const text = String(message == null ? '' : message).trim();
+  if (!text) throw new Error('Paste a commit message first.');
+  const first = text.split('\n')[0].trim();
+  const m = first.match(/^([A-Za-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$/);
+  const rows = [];
+  if (!m) {
+    rows.push(['Shape', 'not the usual type(scope): summary']);
+    rows.push(['How to fix', 'Start with feat: , fix: or docs: and then a short summary.']);
+  } else {
+    rows.push(['Type', m[1] + (COMMIT_TYPES.includes(m[1]) ? '' : ' (not a usual type)')]);
+    if (m[2]) rows.push(['Scope', m[2]]);
+    rows.push(['Summary', m[4] + ' (' + m[4].length + ' characters)']);
+    if (m[3]) rows.push(['Breaking change', 'yes, marked with !']);
+  }
+  if (first.length > 72) rows.push(['First line too long', first.length + ' characters, over 72']);
+  if (/[.!]$/.test(first)) rows.push(['Full stop', 'the summary usually ends without one']);
+  if (m && /^[A-Z]/.test(m[4])) rows.push(['Capitals', 'the summary usually starts in lower case']);
+  return rows;
+}
+
+export function branchSlug(text, { prefix = 'feature', maxLength = 50 } = {}) {
+  let s = String(text == null ? '' : text).trim().toLowerCase();
+  if (!s) throw new Error('Describe the work first.');
+  s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
+  if (!s) throw new Error('That description has no letters or numbers to use.');
+  const pre = prefix && prefix !== 'none' ? prefix + '/' : '';
+  const room = Math.max(10, (Math.floor(Number(maxLength)) || 50) - pre.length);
+  if (s.length > room) s = s.slice(0, room).replace(/-[^-]*$/, '');
+  return pre + s;
+}
+
+export function checkBranchName(name) {
+  const n = String(name == null ? '' : name).trim();
+  if (!n) throw new Error('Paste a branch name first.');
+  const bad = [];
+  if (/\s/.test(n)) bad.push('it has a space');
+  if (/[~^:?*[\\]/.test(n)) bad.push('it has one of ~ ^ : ? * [ \\');
+  if (/\.\./.test(n)) bad.push('it has two dots in a row');
+  if (/^[./]/.test(n)) bad.push('it starts with a dot or a slash');
+  if (/[/.]$/.test(n)) bad.push('it ends with a slash or a dot');
+  if (/\.lock$/.test(n)) bad.push('it ends with .lock');
+  if (/@\{/.test(n)) bad.push('it has @{');
+  if (n === '@') bad.push('it is just @');
+  return [
+    ['Length', n.length + ' characters'],
+    ['Git says', bad.length ? 'not allowed, because ' + bad.join(' and ') : 'fine to use'],
+    ['Style', /^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)?$/.test(n) ? 'clean lowercase with dashes' : 'works, but lowercase words joined with dashes read better'],
+  ];
+}
+
+export function semverParse(v) {
+  const s = String(v == null ? '' : v).trim().replace(/^v/i, '');
+  const m = s.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/);
+  if (!m) throw new Error('That is not a version like 1.2.3: ' + v);
+  return { major: +m[1], minor: m[2] === undefined ? 0 : +m[2], patch: m[3] === undefined ? 0 : +m[3], pre: m[4] || '', build: m[5] || '' };
+}
+
+export function semverCompare(a, b) {
+  const A = semverParse(a), B = semverParse(b);
+  for (const k of ['major', 'minor', 'patch']) if (A[k] !== B[k]) return A[k] < B[k] ? -1 : 1;
+  if (A.pre === B.pre) return 0;
+  if (!A.pre) return 1;
+  if (!B.pre) return -1;
+  return A.pre < B.pre ? -1 : 1;
+}
+
+function comparatorOk(version, comp) {
+  const c = String(comp).trim();
+  if (!c || c === '*' || c === 'x' || c === 'X') return true;
+  const m = c.match(/^(\^|~|>=|<=|>|<|=)?\s*(.+)$/);
+  const op = m[1] || '=';
+  const target = m[2].trim();
+  if (/[xX*]/.test(target) && /^[0-9xX*]+(\.[0-9xX*]+)*$/.test(target)) {
+    const parts = target.split('.').map((p) => (/^\d+$/.test(p) ? +p : null));
+    const V = semverParse(version);
+    if (parts[0] != null && V.major !== parts[0]) return false;
+    if (parts[1] != null && V.minor !== parts[1]) return false;
+    if (parts[2] != null && V.patch !== parts[2]) return false;
+    return true;
+  }
+  const t = semverParse(target);
+  const cmp = semverCompare(version, target);
+  if (op === '=') return cmp === 0;
+  if (op === '>') return cmp > 0;
+  if (op === '>=') return cmp >= 0;
+  if (op === '<') return cmp < 0;
+  if (op === '<=') return cmp <= 0;
+  if (op === '^') {
+    if (cmp < 0) return false;
+    if (t.major > 0) return semverCompare(version, (t.major + 1) + '.0.0') < 0;
+    if (t.minor > 0) return semverCompare(version, '0.' + (t.minor + 1) + '.0') < 0;
+    return semverCompare(version, '0.0.' + (t.patch + 1)) < 0;
+  }
+  if (op === '~') {
+    if (cmp < 0) return false;
+    return semverCompare(version, t.major + '.' + (t.minor + 1) + '.0') < 0;
+  }
+  return false;
+}
+
+export function semverSatisfies(version, range) {
+  const r = String(range == null ? '' : range).trim();
+  if (!r) throw new Error('Put a range like ^1.2.0 or >=1.0.0 <2.0.0.');
+  semverParse(version);
+  return r.split('||').some((part) => {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    const list = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if ((w === '>' || w === '>=' || w === '<' || w === '<=') && words[i + 1]) { list.push(w + words[i + 1]); i++; }
+      else list.push(w);
+    }
+    return list.every((c) => comparatorOk(version, c));
+  });
+}
+
+export function semverBump(version, part = 'patch') {
+  const v = semverParse(version);
+  if (part === 'major') return (v.major + 1) + '.0.0';
+  if (part === 'minor') return v.major + '.' + (v.minor + 1) + '.0';
+  if (part === 'patch') return v.major + '.' + v.minor + '.' + (v.patch + 1);
+  if (part === 'prerelease') return v.major + '.' + v.minor + '.' + v.patch + '-1';
+  throw new Error('Pick major, minor, patch or prerelease.');
+}
+
+export function cronParse(expr) {
+  const parts = String(expr == null ? '' : expr).trim().split(/\s+/);
+  if (parts.length !== 5) throw new Error('A cron line has five parts: minute hour day-of-month month day-of-week. This one has ' + parts.length + '.');
+  const named = (v, names) => {
+    if (!names) return Number(v);
+    const i = names.findIndex((x) => x.toLowerCase().startsWith(String(v).toLowerCase()));
+    return i >= 0 ? i : Number(v);
+  };
+  const field = (spec, min, max, names, label) => {
+    const set = new Set();
+    for (const chunk of String(spec).split(',')) {
+      const bits = chunk.split('/');
+      const step = bits[1] === undefined ? 1 : Number(bits[1]);
+      if (!Number.isFinite(step) || step < 1) throw new Error('The step in "' + chunk + '" is not a whole number.');
+      let lo, hi;
+      if (bits[0] === '*' || bits[0] === '?') { lo = min; hi = max; }
+      else if (bits[0].includes('-')) { const ab = bits[0].split('-'); lo = named(ab[0], names); hi = named(ab[1], names); }
+      else { lo = named(bits[0], names); hi = bits[1] === undefined ? lo : max; }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < min || hi > max || lo > hi) {
+        throw new Error('The ' + label + ' part "' + chunk + '" should be between ' + min + ' and ' + max + '.');
+      }
+      for (let v = lo; v <= hi; v += step) set.add(v);
+    }
+    if (!set.size) throw new Error('The ' + label + ' part "' + spec + '" is empty.');
+    return set;
+  };
+  const minute = field(parts[0], 0, 59, null, 'minute');
+  const hour = field(parts[1], 0, 23, null, 'hour');
+  const day = field(parts[2], 1, 31, null, 'day of month');
+  const month = field(parts[3], 1, 12, b13months, 'month');
+  const weekday = field(parts[4], 0, 7, b13days, 'day of week');
+  if (weekday.has(7)) weekday.add(0);
+  return { minute, hour, day, month, weekday, domAny: parts[2] === '*' || parts[2] === '?', dowAny: parts[4] === '*' || parts[4] === '?' };
+}
+
+function cronMatches(c, d) {
+  if (!c.minute.has(d.getMinutes()) || !c.hour.has(d.getHours()) || !c.month.has(d.getMonth() + 1)) return false;
+  const domOk = c.day.has(d.getDate());
+  const dowOk = c.weekday.has(d.getDay());
+  if (c.domAny && c.dowAny) return true;
+  if (c.domAny) return dowOk;
+  if (c.dowAny) return domOk;
+  return domOk || dowOk;
+}
+
+export function cronNext(expr, count = 5, from = new Date()) {
+  const c = cronParse(expr);
+  const want = Math.min(20, Math.max(1, Math.floor(Number(count)) || 5));
+  const out = [];
+  const d = new Date(from.getTime());
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + 1);
+  const limit = 60 * 24 * 366 * 2;
+  for (let i = 0; i < limit && out.length < want; i++) {
+    if (cronMatches(c, d)) out.push(new Date(d.getTime()));
+    d.setMinutes(d.getMinutes() + 1);
+  }
+  if (!out.length) throw new Error('That schedule does not run in the next two years. Check the day and month parts.');
+  return out;
+}
+
+export function cronRows(expr) {
+  const c = cronParse(expr);
+  const list = (set, names, everyLabel) => {
+    const vals = [...set].sort((a, b) => a - b);
+    if (!names && vals.length > 12) return everyLabel;
+    return vals.map((v) => (names ? names[v] : String(v))).join(', ');
+  };
+  const rows = [
+    ['Minutes', list(c.minute, null, 'every minute')],
+    ['Hours', list(c.hour, null, 'every hour')],
+    ['Day of month', list(c.day, null, 'every day')],
+    ['Month', list(c.month, b13months, 'every month')],
+    ['Day of week', list(c.weekday, b13days, 'every day')],
+  ];
+  return rows;
+}
+
+export function parseGithubUrl(input) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) throw new Error('Paste a GitHub link first.');
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { throw new Error('That does not look like a link.'); }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'github.com') throw new Error('That link is on ' + host + ', not github.com.');
+  const seg = u.pathname.split('/').filter(Boolean);
+  if (seg.length < 2) throw new Error('A GitHub link needs an owner and a repository, like github.com/owner/repo.');
+  const owner = seg[0], repo = seg[1].replace(/\.git$/, '');
+  const rest = seg.slice(2);
+  const k = rest[0] || '';
+  let kind = 'repository', number = '', ref = '', path = '';
+  if (k === 'issues' || k === 'pull' || k === 'discussions') {
+    kind = k === 'pull' ? 'pull request' : k === 'issues' ? 'issue' : 'discussion';
+    number = rest[1] || '';
+  } else if (k === 'blob' || k === 'tree') {
+    kind = k === 'blob' ? 'file' : 'folder';
+    ref = rest[1] || '';
+    path = rest.slice(2).join('/');
+  } else if (k === 'commit') { kind = 'commit'; ref = rest[1] || ''; }
+  else if (k === 'releases') { kind = rest[1] === 'tag' ? 'release' : 'releases list'; ref = rest[2] || ''; }
+  else if (k === 'compare') { kind = 'comparison'; ref = rest.slice(1).join('/'); }
+  else if (k === 'actions') kind = 'actions';
+  else if (k === 'pulls') kind = 'pull requests list';
+  else if (k) kind = k;
+  return { owner, repo, kind, number, ref, path, host: 'github.com' };
+}
+
+export function githubLinks(info) {
+  const base = info.owner + '/' + info.repo;
+  return [
+    ['Repository', 'https://github.com/' + base],
+    ['Clone over HTTPS', 'https://github.com/' + base + '.git'],
+    ['Clone over SSH', 'git@github.com:' + base + '.git'],
+    ['Issues', 'https://github.com/' + base + '/issues'],
+    ['Pull requests', 'https://github.com/' + base + '/pulls'],
+    ['Latest release', 'https://github.com/' + base + '/releases/latest'],
+    ['Raw file on main', 'https://raw.githubusercontent.com/' + base + '/main/' + (info.path || 'README.md')],
+  ];
+}
+
+export function codeImage({ text, theme = 'dark', fontSize = 15, padding = 28, numbers = true, title = '' } = {}) {
+  const src = String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/\t/g, '  ');
+  const lines = src.length ? src.split('\n') : [''];
+  const fs = Math.min(40, Math.max(9, Math.floor(Number(fontSize)) || 15));
+  const pad = Math.min(120, Math.max(8, Math.floor(Number(padding)) || 28));
+  const lh = Math.round(fs * 1.6);
+  const font = fs + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace';
+  const mctx = canvas(8, 8).getContext('2d');
+  mctx.font = font;
+  const digits = String(lines.length).length;
+  const gutter = numbers ? Math.round(digits * fs * 0.65 + fs * 1.4) : 0;
+  const longest = lines.reduce((w, l) => Math.max(w, mctx.measureText(l.slice(0, 400)).width), 0);
+  const width = Math.min(3000, Math.ceil(longest + gutter + pad * 2));
+  const barH = title ? Math.round(fs * 2.4) : 0;
+  const height = Math.min(4000, Math.ceil(lines.length * lh + pad * 2 + barH));
+  const pal = {
+    dark: { bg: '#0f1a28', bar: '#16263a', text: '#e9eff7', gutter: '#5f7691', dot: '#3a4d66', title: '#a9bdd4' },
+    light: { bg: '#fbfcfd', bar: '#eef1f5', text: '#16202c', gutter: '#9aa7b6', dot: '#cfd7e0', title: '#5b6a7d' },
+  };
+  const p = pal[theme] || pal.dark;
+  const c = canvas(width, height, p.bg);
+  const ctx = c.getContext('2d');
+  if (title) {
+    ctx.fillStyle = p.bar;
+    ctx.fillRect(0, 0, width, barH);
+    ctx.fillStyle = p.dot;
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(pad + i * (fs * 0.95), barH / 2, fs * 0.26, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = p.title;
+    ctx.font = Math.round(fs * 0.95) + 'px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(title).slice(0, 90), pad + fs * 2.6, barH / 2 + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.font = font;
+  lines.forEach((line, i) => {
+    const y = barH + pad + lh * i + Math.round(fs * 1.05);
+    if (y > height) return;
+    if (numbers) {
+      ctx.fillStyle = p.gutter;
+      ctx.textAlign = 'right';
+      ctx.fillText(String(i + 1), pad + gutter - fs * 0.8, y);
+      ctx.textAlign = 'left';
+    }
+    ctx.fillStyle = p.text;
+    ctx.fillText(line.slice(0, 400), pad + gutter, y);
+  });
+  return c;
+}
+
+const TRACKING_PARAMS = [/^utm_/i, /^gclid$/i, /^dclid$/i, /^fbclid$/i, /^msclkid$/i, /^yclid$/i, /^twclid$/i, /^ttclid$/i, /^li_fat_id$/i, /^s_kwcid$/i, /^mc_cid$/i, /^mc_eid$/i, /^igshid$/i, /^_hsenc$/i, /^_hsmi$/i, /^mkt_tok$/i, /^vero_id$/i, /^oly_anon_id$/i, /^oly_enc_id$/i, /^wickedid$/i];
+
+export function stripTracking(input) {
+  const lines = String(input == null ? '' : input).split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error('Paste a link first.');
+  const clean = [];
+  const gone = [];
+  for (const line of lines) {
+    let u;
+    try { u = new URL(line); } catch { throw new Error('That is not a full link: ' + line.slice(0, 60)); }
+    for (const key of [...u.searchParams.keys()]) {
+      if (TRACKING_PARAMS.some((re) => re.test(key))) { gone.push(key); u.searchParams.delete(key); }
+    }
+    clean.push(u.toString());
+  }
+  return { clean, removed: [...new Set(gone)] };
+}

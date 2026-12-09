@@ -562,6 +562,10 @@ async function showResults(list) {
       row.append(pre);
     }
     box.append(row);
+    if (state.tool && state.tool.bigPreview && r.blob.type.startsWith('image/')) {
+      const big = new Image(); big.className = 'bigpreview'; big.alt = r.name; big.src = URL.createObjectURL(r.blob);
+      box.append(big);
+    }
   }
   if (list.length > 1) {
     const all = el('button', 'primary wide', t('downloadAll'));

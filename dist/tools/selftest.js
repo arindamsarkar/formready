@@ -1258,6 +1258,268 @@ await test('reference sheets have their rows', async () => {
   return 'status, headers, types, git and the ASCII table all there';
 });
 
+/* ---------- B13: developer helpers ---------- */
+
+await test('a user agent string is read apart', async () => {
+  const win = E.parseUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0');
+  const map = Object.fromEntries(win);
+  if (!map.Browser.startsWith('Edge')) throw new Error('edge: ' + JSON.stringify(map));
+  if (map['Operating system'] !== 'Windows 10 or 11') throw new Error('os: ' + map['Operating system']);
+  if (map.Engine !== 'WebKit') throw new Error('engine: ' + map.Engine);
+  const iphone = Object.fromEntries(E.parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 Version/17.1 Mobile/15E148 Safari/604.1'));
+  if (!iphone.Browser.startsWith('Safari') || iphone.Device !== 'iPhone') throw new Error('iphone: ' + JSON.stringify(iphone));
+  let threw = false;
+  try { E.parseUserAgent('   '); } catch { threw = true; }
+  if (!threw) throw new Error('empty user agent accepted');
+  return 'Edge on Windows and Safari on iPhone both read correctly';
+});
+
+await test('this browser can describe itself', async () => {
+  const rows = E.browserFacts();
+  if (rows.length < 10) throw new Error('too few facts: ' + rows.length);
+  const labels = rows.map((r) => r[0]);
+  if (!labels.includes('Browser sends') || !labels.includes('Screen')) throw new Error('missing rows: ' + labels.join(', '));
+  return rows.length + ' browser facts read';
+});
+
+await test('unix timestamps and dates read both ways', async () => {
+  const fromStamp = Object.fromEntries(E.epochToRows('1765300000', 1765300000000));
+  if (fromStamp['Unix seconds'] !== '1765300000') throw new Error('seconds: ' + JSON.stringify(fromStamp));
+  const iso = new Date(1765300000000).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+  if (fromStamp.UTC !== iso) throw new Error('utc: ' + fromStamp.UTC + ' wanted ' + iso);
+  if (fromStamp['Compared with now'] !== 'right now') throw new Error('relative: ' + fromStamp['Compared with now']);
+  const ms = Object.fromEntries(E.epochToRows('1765300000123'));
+  if (ms['Unix milliseconds'] !== '1765300000123') throw new Error('ms: ' + ms['Unix milliseconds']);
+  const back = Object.fromEntries(E.dateToRows('2025-12-09T20:26:40Z'));
+  const want = String(Math.floor(Date.parse('2025-12-09T20:26:40Z') / 1000));
+  if (back['Unix seconds'] !== want) throw new Error('back: ' + back['Unix seconds'] + ' wanted ' + want);
+  const round = Object.fromEntries(E.epochToRows(back['Unix seconds']));
+  if (round.UTC !== back.UTC) throw new Error('round trip: ' + round.UTC + ' vs ' + back.UTC);
+  const local = Object.fromEntries(E.dateToRows('2025-12-09 20:26'));
+  const d = new Date(2025, 11, 9, 20, 26, 0);
+  if (local['Unix seconds'] !== String(Math.floor(d.getTime() / 1000))) throw new Error('local parse: ' + local['Unix seconds']);
+  let threw = false;
+  try { E.epochToRows('not a number'); } catch { threw = true; }
+  if (!threw) throw new Error('bad timestamp accepted');
+  return 'seconds, milliseconds and both directions correct';
+});
+
+await test('a login token is decoded', async () => {
+  const enc = (o) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const now = 1765300000000;
+  const token = enc({ alg: 'HS256', typ: 'JWT' }) + '.' + enc({ sub: 'user-1', iss: 'formready', exp: Math.floor(now / 1000) + 3600, iat: Math.floor(now / 1000) - 60 }) + '.sig';
+  const t = E.jwtDecode(token, now);
+  if (t.header.alg !== 'HS256' || t.payload.sub !== 'user-1') throw new Error('decoded: ' + JSON.stringify(t));
+  if (!t.signed || t.algorithm !== 'HS256') throw new Error('signature flag');
+  const labels = t.claims.map((c) => c[0]);
+  if (!labels.includes('Expires') || !labels.includes('Issued by')) throw new Error('claims: ' + labels.join(','));
+  const exp = t.claims.find((c) => c[0] === 'Expires')[1];
+  if (!exp.includes('still valid')) throw new Error('expiry note: ' + exp);
+  const old = E.jwtDecode(token, now + 7200 * 1000);
+  if (!old.claims.find((c) => c[0] === 'Expires')[1].includes('already expired')) throw new Error('expired note missing');
+  let threw = false;
+  try { E.jwtDecode('nodots'); } catch { threw = true; }
+  if (!threw) throw new Error('token without dots accepted');
+  threw = false;
+  try { E.jwtDecode('a.b.c'); } catch { threw = true; }
+  if (!threw) throw new Error('non-JSON parts accepted');
+  return 'header, payload and expiry read, bad tokens refused';
+});
+
+await test('a token gets a strength reading', async () => {
+  const strong = E.inspectToken('abcdefghijklmnopQRSTUVWXYZABCDEF');
+  if (strong.length !== 32 || strong.bits < 100) throw new Error('strong: ' + JSON.stringify(strong));
+  if (strong.classes.lower !== 16 || strong.classes.upper !== 16) throw new Error('classes: ' + JSON.stringify(strong.classes));
+  const weak = E.inspectToken('aaaaaaaa');
+  if (!weak.verdict.includes('weak') || !weak.repeated) throw new Error('weak: ' + JSON.stringify(weak));
+  const hex = E.inspectToken('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08');
+  if (!hex.shapes.some((s) => s.includes('SHA-256'))) throw new Error('sha256: ' + hex.shapes.join(','));
+  const jwt = E.inspectToken('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc');
+  if (!jwt.shapes.includes('JWT')) throw new Error('jwt shape missing');
+  const aws = E.inspectToken('AKIAIOSFODNN7EXAMPLE');
+  if (!aws.shapes.includes('AWS access key id')) throw new Error('aws shape missing');
+  let threw = false;
+  try { E.inspectToken('two words'); } catch { threw = true; }
+  if (!threw) throw new Error('spaces accepted');
+  return 'strength, repeats and known shapes all found';
+});
+
+await test('a patch shows the changed lines only', async () => {
+  const a = 'one\ntwo\nthree\nfour\nfive\nsix\nseven';
+  const b = 'one\ntwo\nTHREE\nfour\nfive\nsix\nseven';
+  const patch = E.unifiedDiff(a, b);
+  if (!patch.includes('@@ -1,6 +1,6 @@')) throw new Error('hunk header: ' + patch);
+  if (patch.includes('seven')) throw new Error('more than three lines of context kept: ' + patch);
+  if (!patch.includes('-three') || !patch.includes('+THREE')) throw new Error('changed lines: ' + patch);
+  if (patch.split('\n').filter((l) => l.startsWith('+')).length !== 1) throw new Error('too many additions: ' + patch);
+  const same = E.unifiedDiff(a, a);
+  if (!same.startsWith('No differences')) throw new Error('same text: ' + same);
+  const far = E.unifiedDiff('a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk', 'a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nK');
+  if (far.split('@@').length < 2) throw new Error('one hunk expected: ' + far);
+  return 'one hunk, context kept, identical text reported';
+});
+
+await test('sample rows come out as a table', async () => {
+  const csv = E.mockData({ preset: 'people', rows: 4, seed: 7, format: 'csv' });
+  const lines = csv.text.trim().split('\n');
+  if (lines.length !== 5) throw new Error('row count: ' + lines.length);
+  if (!lines[0].startsWith('name,email,phone,city,joined')) throw new Error('header: ' + lines[0]);
+  if (!lines[1].includes('@example.com')) throw new Error('email: ' + lines[1]);
+  const again = E.mockData({ preset: 'people', rows: 4, seed: 7, format: 'csv' });
+  if (again.text !== csv.text) throw new Error('same seed gave different rows');
+  const other = E.mockData({ preset: 'people', rows: 4, seed: 8, format: 'csv' });
+  if (other.text === csv.text) throw new Error('different seed gave the same rows');
+  const orders = JSON.parse(E.mockData({ preset: 'orders', rows: 3, seed: 2, format: 'json' }).text);
+  if (orders.length !== 3 || !orders[0].order_id.startsWith('ORD-')) throw new Error('orders: ' + JSON.stringify(orders[0]));
+  const many = E.mockData({ preset: 'tickets', rows: 500, seed: 1, format: 'csv' });
+  if (many.count !== 200) throw new Error('cap: ' + many.count);
+  return 'csv, json, seeds and the 200-row cap all behave';
+});
+
+await test('short ids are the right length and shape', async () => {
+  const ids = E.shortIds({ count: 3, length: 10 });
+  if (ids.length !== 3) throw new Error('count');
+  if (ids.some((s) => s.length !== 10)) throw new Error('length: ' + ids.join(','));
+  if (!ids.every((s) => /^[a-z0-9]+$/.test(s))) throw new Error('alphabet: ' + ids.join(','));
+  const hex = E.shortIds({ count: 2, length: 8, alphabet: 'hex' });
+  if (!hex.every((s) => /^[0-9a-f]{8}$/.test(s))) throw new Error('hex: ' + hex.join(','));
+  const digits = E.shortIds({ count: 2, length: 6, alphabet: 'digits' });
+  if (!digits.every((s) => /^\d{6}$/.test(s))) throw new Error('digits: ' + digits.join(','));
+  if (new Set(E.shortIds({ count: 50, length: 12 })).size !== 50) throw new Error('ids repeated');
+  return 'url, hex and digit ids correct and distinct';
+});
+
+await test('a gitignore covers what was ticked', async () => {
+  const node = E.gitignoreFor(['node', 'dotenv']);
+  if (!node.includes('node_modules/') || !node.includes('.env')) throw new Error('node set: ' + node);
+  if (node.includes('__pycache__')) throw new Error('python leaked in');
+  if (!node.startsWith('# Node')) throw new Error('heading: ' + node.slice(0, 20));
+  const py = E.gitignoreFor('python, macos');
+  if (!py.includes('__pycache__/') || !py.includes('.DS_Store')) throw new Error('python set: ' + py);
+  let threw = false;
+  try { E.gitignoreFor([]); } catch { threw = true; }
+  if (!threw) throw new Error('empty selection accepted');
+  return 'node, python and macOS lines land in the right place';
+});
+
+await test('a commit message is built and checked', async () => {
+  const msg = E.conventionalCommit({ type: 'feat', scope: 'exam presets', subject: 'Add WBJEE 2026 photo size.', body: 'Uses the notice limits.', breaking: false });
+  const first = msg.split('\n')[0];
+  if (first !== 'feat(exam-presets): add WBJEE 2026 photo size') throw new Error('built: ' + first);
+  if (!msg.includes('Uses the notice limits.')) throw new Error('body missing');
+  const breaking = E.conventionalCommit({ type: 'fix', subject: 'change the limit', breaking: true });
+  if (!breaking.startsWith('fix!: change the limit')) throw new Error('breaking: ' + breaking);
+  if (!breaking.includes('BREAKING CHANGE: change the limit')) throw new Error('breaking note missing');
+  const rows = Object.fromEntries(E.checkCommit('feat(api): add a route'));
+  if (rows.Type !== 'feat' || rows.Scope !== 'api') throw new Error('checked: ' + JSON.stringify(rows));
+  const bad = Object.fromEntries(E.checkCommit('made some changes.'));
+  if (bad.Shape === undefined) throw new Error('loose message passed');
+  let threw = false;
+  try { E.conventionalCommit({ type: 'feat', subject: 'x'.repeat(90) }); } catch { threw = true; }
+  if (!threw) throw new Error('long subject accepted');
+  return 'built, marked breaking, and both kinds of check work';
+});
+
+await test('a branch name comes out clean', async () => {
+  if (E.branchSlug('Fix the photo size preset for WBJEE forms!') !== 'feature/fix-the-photo-size-preset-for-wbjee-forms') throw new Error('slug: ' + E.branchSlug('Fix the photo size preset for WBJEE forms!'));
+  if (E.branchSlug('Two  spaces__and--dashes', { prefix: 'none' }) !== 'two-spaces-and-dashes') throw new Error('slug 2: ' + E.branchSlug('Two  spaces__and--dashes', { prefix: 'none' }));
+  const short = E.branchSlug('a very long description of a change that keeps going and going for a while', { maxLength: 20 });
+  if (short.length > 20 || short.endsWith('-')) throw new Error('length: ' + short);
+  const ok = Object.fromEntries(E.checkBranchName('feature/fix-preset'));
+  if (!ok['Git says'].startsWith('fine')) throw new Error('good name flagged: ' + ok['Git says']);
+  const bad = Object.fromEntries(E.checkBranchName('has space'));
+  if (!bad['Git says'].includes('space')) throw new Error('bad name passed: ' + bad['Git says']);
+  return 'clean names, length cap and checks all correct';
+});
+
+await test('versions compare and fit ranges', async () => {
+  if (E.semverCompare('1.4.2', '1.4.10') !== -1) throw new Error('compare 1');
+  if (E.semverCompare('2.0.0', '2.0.0') !== 0) throw new Error('compare 2');
+  if (E.semverCompare('1.0.0-beta', '1.0.0') !== -1) throw new Error('prerelease ordering');
+  if (!E.semverSatisfies('1.9.0', '^1.2.0')) throw new Error('caret inside');
+  if (E.semverSatisfies('2.0.0', '^1.2.0')) throw new Error('caret outside');
+  if (!E.semverSatisfies('1.2.9', '~1.2.0')) throw new Error('tilde inside');
+  if (E.semverSatisfies('1.3.0', '~1.2.0')) throw new Error('tilde outside');
+  if (!E.semverSatisfies('1.5.0', '>=1.0.0 <2.0.0')) throw new Error('two comparators');
+  if (!E.semverSatisfies('3.1.0', '^1.0.0 || ^3.0.0')) throw new Error('or range');
+  if (!E.semverSatisfies('1.4.7', '1.x')) throw new Error('wildcard');
+  if (E.semverBump('1.4.2', 'patch') !== '1.4.3') throw new Error('bump patch');
+  if (E.semverBump('1.4.2', 'minor') !== '1.5.0') throw new Error('bump minor');
+  if (E.semverBump('1.4.2', 'major') !== '2.0.0') throw new Error('bump major');
+  let threw = false;
+  try { E.semverParse('banana'); } catch { threw = true; }
+  if (!threw) throw new Error('bad version accepted');
+  return 'compare, caret, tilde, two-part, or, wildcard and bumps correct';
+});
+
+await test('a cron line is explained and dated', async () => {
+  const rows = Object.fromEntries(E.cronRows('0 9 * * 1-5'));
+  if (rows.Minutes !== '0' || rows.Hours !== '9') throw new Error('fields: ' + JSON.stringify(rows));
+  if (!rows['Day of week'].includes('Monday') || !rows['Day of week'].includes('Friday')) throw new Error('weekday: ' + rows['Day of week']);
+  const from = new Date(2026, 11, 9, 8, 0, 0);
+  const next = E.cronNext('0 9 * * 1-5', 3, from);
+  if (next[0].getHours() !== 9 || next[0].getMinutes() !== 0) throw new Error('time: ' + next[0].toString());
+  if (next[0].getDate() !== 9) throw new Error('same day expected: ' + next[0].getDate());
+  if (next.some((d) => d.getDay() === 0 || d.getDay() === 6)) throw new Error('weekend slipped in');
+  const every15 = E.cronNext('*/15 * * * *', 2, new Date(2026, 11, 9, 8, 7, 0));
+  if (every15[0].getMinutes() !== 15 || every15[1].getMinutes() !== 30) throw new Error('steps: ' + every15.map((d) => d.getMinutes()).join(','));
+  const sunday = E.cronNext('0 0 * * 7', 1, new Date(2026, 11, 9, 12, 0, 0));
+  if (sunday[0].getDay() !== 0) throw new Error('7 should mean Sunday');
+  let threw = false;
+  try { E.cronParse('0 9 * *'); } catch { threw = true; }
+  if (!threw) throw new Error('four-part line accepted');
+  threw = false;
+  try { E.cronParse('0 99 * * *'); } catch { threw = true; }
+  if (!threw) throw new Error('hour 99 accepted');
+  return 'meaning, next runs, steps and Sunday as 7 all correct';
+});
+
+await test('a github link is picked apart', async () => {
+  const pr = E.parseGithubUrl('https://github.com/arindamsarkar/formready/pull/42');
+  if (pr.owner !== 'arindamsarkar' || pr.repo !== 'formready' || pr.kind !== 'pull request' || pr.number !== '42') throw new Error('pr: ' + JSON.stringify(pr));
+  const blob = E.parseGithubUrl('github.com/o/r/blob/main/tools/app.js');
+  if (blob.kind !== 'file' || blob.ref !== 'main' || blob.path !== 'tools/app.js') throw new Error('blob: ' + JSON.stringify(blob));
+  const rel = E.parseGithubUrl('https://github.com/o/r/releases/tag/v1.2.0');
+  if (rel.kind !== 'release' || rel.ref !== 'v1.2.0') throw new Error('release: ' + JSON.stringify(rel));
+  const links = Object.fromEntries(E.githubLinks(pr));
+  if (links['Clone over SSH'] !== 'git@github.com:arindamsarkar/formready.git') throw new Error('ssh: ' + links['Clone over SSH']);
+  let threw = false;
+  try { E.parseGithubUrl('https://gitlab.com/o/r'); } catch { threw = true; }
+  if (!threw) throw new Error('other host accepted');
+  threw = false;
+  try { E.parseGithubUrl('https://github.com/onlyowner'); } catch { threw = true; }
+  if (!threw) throw new Error('half a link accepted');
+  return 'pull request, file, release and the clone addresses correct';
+});
+
+await test('code becomes a picture', async () => {
+  const c = E.codeImage({ text: 'const a = 1;\nconst b = 2;\nconsole.log(a + b);', theme: 'dark', fontSize: 16, padding: 24, numbers: true, title: 'sum.js' });
+  if (c.width < 200 || c.height < 60) throw new Error('size: ' + c.width + 'x' + c.height);
+  const px = c.getContext('2d').getImageData(0, 0, 1, 1).data;
+  if (px[3] !== 255) throw new Error('background not drawn');
+  const plain = E.codeImage({ text: 'a', numbers: false, theme: 'light' });
+  const numbered = E.codeImage({ text: 'a', numbers: true, theme: 'light' });
+  if (!(numbered.width > plain.width)) throw new Error('line numbers should use space: ' + plain.width + ' vs ' + numbered.width);
+  const wide = E.codeImage({ text: 'x'.repeat(2000) });
+  if (wide.width > 3000) throw new Error('width cap: ' + wide.width);
+  return 'drawn, light and dark, capped width';
+});
+
+await test('tracking tags come off a link', async () => {
+  const r = E.stripTracking('https://example.com/page?utm_source=whatsapp&utm_medium=social&id=7&fbclid=xyz');
+  if (r.clean[0] !== 'https://example.com/page?id=7') throw new Error('clean: ' + r.clean[0]);
+  if (!r.removed.includes('utm_source') || !r.removed.includes('fbclid')) throw new Error('removed: ' + r.removed.join(','));
+  if (r.removed.includes('id')) throw new Error('real parameter removed');
+  const two = E.stripTracking('https://a.example/x?gclid=1\nhttps://b.example/y?utm_campaign=z');
+  if (two.clean.length !== 2 || two.clean[0] !== 'https://a.example/x') throw new Error('two links: ' + two.clean.join(' | '));
+  const already = E.stripTracking('https://example.com/plain');
+  if (already.removed.length !== 0) throw new Error('clean link had tags');
+  let threw = false;
+  try { E.stripTracking('not a link'); } catch { threw = true; }
+  if (!threw) throw new Error('bad link accepted');
+  return 'tags removed, real parameters kept, several links at once';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

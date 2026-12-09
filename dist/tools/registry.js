@@ -1543,16 +1543,23 @@ export const tools = [
     accept: 'text/plain', multiple: false, noFiles: true,
     textPair: ['The old text', 'The new text'],
     textPlaceholder: 'paste here',
-    fields: [],
+    fields: [
+      { name: 'mode', label: 'How to show it', type: 'select', value: 'lines', options: [
+        { v: 'lines', label: 'Line by line, with + and - marks' },
+        { v: 'patch', label: 'As a patch file (unified diff)' },
+      ] },
+    ],
     async run({ opts }) {
       const a = opts.text1 || '', b = opts.text2 || '';
       if (!a.trim() && !b.trim()) throw new Error('Paste the old text and the new text first.');
       const rows = E.textDiff(a, b);
       const added = rows.filter((r) => r.type === 'add').length;
       const removed = rows.filter((r) => r.type === 'del').length;
-      const body = E.diffReport(rows);
+      const patch = opts.mode === 'patch';
+      const body = patch ? E.unifiedDiff(a, b) : E.diffReport(rows);
       const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
-      return [out('differences.txt', blob, (added + removed === 0 ? 'no differences' : added + ' added, ' + removed + ' removed') + ' · ' + E.fmtKB(blob.size))];
+      const note = added + removed === 0 ? 'no differences' : added + ' added, ' + removed + ' removed';
+      return [out(patch ? 'changes.patch' : 'differences.txt', blob, note + ' · ' + E.fmtKB(blob.size))];
     },
   },
   /* ---------------- EVERYDAY (B4) ---------------- */
@@ -1612,16 +1619,25 @@ export const tools = [
 
   /* ---------------- DEVELOPER (B4) ---------------- */
   {
-    slug: 'uuid', cat: 'dev', name: 'Make UUIDs', nameBn: 'UUID বানান', nameHi: 'UUID बनाएँ',
-    desc: 'Random v4 identifiers, one per line.',
-    descBn: 'র‍্যান্ডম v4 আইডি, প্রতি লাইনে একটা।',
-    descHi: 'रैंडम v4 आईडी, हर लाइन में एक।',
+    slug: 'uuid', cat: 'dev', name: 'Make UUIDs and short ids', nameBn: 'UUID ও ছোট আইডি বানান', nameHi: 'UUID और छोटी आईडी बनाएँ',
+    desc: 'Random identifiers, one per line: standard v4 UUIDs, short ids for links and filenames, or hex and digit strings.',
+    descBn: 'র‍্যান্ডম আইডি, প্রতি লাইনে একটা: v4 UUID, লিংক-ফাইলের ছোট আইডি, বা হেক্স-ডিজিট।',
+    descHi: 'रैंडम आईडी, हर लाइन में एक: v4 UUID, लिंक और फाइल के लिए छोटी आईडी, या हेक्स और अंक।',
     accept: '', multiple: false, noFiles: true,
-    fields: [{ name: 'n', label: 'How many', type: 'number', value: 5 }],
+    fields: [
+      { name: 'kind', label: 'Kind', type: 'select', value: 'uuid', options: [
+        { v: 'uuid', label: 'UUID v4 (36 characters with dashes)' }, { v: 'short', label: 'Short id (letters and numbers)' },
+        { v: 'hex', label: 'Random hex' }, { v: 'digits', label: 'Random digits' },
+      ] },
+      { name: 'n', label: 'How many', type: 'number', value: 5 },
+      { name: 'len', label: 'Length for short ids, hex and digits', type: 'number', value: 12 },
+    ],
     async run({ opts }) {
-      const list = E.uuid4(Math.min(200, Math.max(1, +opts.n || 1)));
+      const list = opts.kind === 'uuid'
+        ? E.uuid4(Math.min(200, Math.max(1, +opts.n || 1)))
+        : E.shortIds({ count: +opts.n || 5, length: +opts.len || 12, alphabet: opts.kind === 'hex' ? 'hex' : opts.kind === 'digits' ? 'digits' : 'url' });
       const blob = E.toBlob(new TextEncoder().encode(list.join('\n') + '\n'), 'text/plain');
-      return [out('uuids.txt', blob, list.length + ' UUIDs, first: ' + list[0])];
+      return [out(opts.kind === 'uuid' ? 'uuids.txt' : 'ids.txt', blob, list.length + ' ids, first: ' + list[0])];
     },
   },
   {
@@ -2037,17 +2053,28 @@ export const tools = [
   },
   {
     slug: 'utm-builder', cat: 'business', name: 'Campaign link', nameBn: 'ক্যাম্পেইন লিংক', nameHi: 'कैंपेन लिंक',
-    desc: 'Add tracking tags to a link so you can see what brought visitors.',
-    descBn: 'লিংকে ট্র্যাকিং ট্যাগ লাগান।',
-    descHi: 'लिंक पर ट्रैकिंग टैग लगाएँ।',
+    desc: 'Add tracking tags to a link so you can see what brought visitors, or take those tags off a link someone shared with you.',
+    descBn: 'লিংকে ট্র্যাকিং ট্যাগ লাগান, বা কেউ পাঠানো লিংক থেকে ট্যাগ ছাড়িয়ে নিন।',
+    descHi: 'लिंक पर ट्रैकिंग टैग लगाएँ, या किसी के भेजे लिंक से टैग हटाएँ।',
     accept: '', multiple: false, noFiles: true,
+    textInput: 'A link to clean up (one per line)',
+    textPlaceholder: 'https://example.com/page?utm_source=whatsapp&utm_medium=social&fbclid=abc',
     fields: [
-      { name: 'url', label: 'Your link', type: 'text', placeholder: 'https://example.com/page' },
+      { name: 'mode', label: 'What to do', type: 'select', value: 'build', options: [
+        { v: 'build', label: 'Add tracking tags' }, { v: 'clean', label: 'Take tracking tags off' },
+      ] },
+      { name: 'url', label: 'Your link (for adding tags)', type: 'text', placeholder: 'https://example.com/page' },
       { name: 'source', label: 'Source (e.g. whatsapp)', type: 'text', value: 'whatsapp' },
       { name: 'medium', label: 'Medium (e.g. social)', type: 'text', value: 'social' },
       { name: 'campaign', label: 'Campaign name', type: 'text' },
     ],
     async run({ opts }) {
+      if (opts.mode === 'clean') {
+        const r = E.stripTracking((opts.text || '').trim() || opts.url);
+        const body = r.clean.join('\n') + '\n\n' + (r.removed.length ? 'Tags taken off: ' + r.removed.join(', ') + '\n' : 'Nothing to take off, the link was already clean.\n');
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('clean-links.txt', blob, (r.removed.length ? r.removed.length + ' tag(s) removed' : 'already clean') + ' · ' + r.clean.length + ' link(s)')];
+      }
       const link = E.utmLink({ url: opts.url, source: opts.source, medium: opts.medium, campaign: opts.campaign });
       return [out('campaign-link.txt', E.toBlob(new TextEncoder().encode(link + '\n'), 'text/plain'), link.slice(0, 70))];
     },
@@ -2106,6 +2133,320 @@ export const tools = [
       const clip = E.sliceAudio(audio, { start: +opts.start || 0, end });
       const wav = E.audioToWav(clip);
       return [out(E.baseName(files[0].name) + '-clip.wav', E.toBlob(wav, 'audio/wav'), clip.duration.toFixed(1) + 's · ' + E.fmtKB(wav.length))];
+    },
+  },
+  /* ---------------- DEVELOPER TOOLS (B13) ---------------- */
+  {
+    slug: 'browser-info', cat: 'dev', name: 'What your browser shows a site', nameBn: 'আপনার ব্রাউজার সাইটকে কী দেখায়', nameHi: 'आपका ब्राउज़र साइट को क्या दिखाता है',
+    desc: 'See the details your browser hands to every website, or read a user agent string and find out which browser, system and device it came from.',
+    descBn: 'আপনার ব্রাউজার প্রতিটি সাইটকে যে তথ্য দেয় তা দেখুন, বা ইউজার এজেন্ট থেকে ব্রাউজার-সিস্টেম-ডিভাইস চিনুন।',
+    descHi: 'देखें आपका ब्राउज़र हर साइट को क्या बताता है, या यूज़र एजेंट से ब्राउज़र, सिस्टम और डिवाइस पहचानें।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'A user agent string (only for the second choice)',
+    textPlaceholder: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
+    fields: [
+      { name: 'mode', label: 'What to show', type: 'select', value: 'this', options: [
+        { v: 'this', label: 'This browser, right now' }, { v: 'ua', label: 'Read a user agent string' },
+      ] },
+    ],
+    async run({ opts }) {
+      const rows = opts.mode === 'ua' ? E.parseUserAgent(opts.text) : E.browserFacts();
+      const body = rows.map(([k, v]) => k.padEnd(18) + '  ' + v).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out(opts.mode === 'ua' ? 'user-agent.txt' : 'browser.txt', blob, rows.length + ' details · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'timestamp', cat: 'dev', name: 'Unix time and dates', nameBn: 'ইউনিক্স সময় ও তারিখ', nameHi: 'यूनिक्स समय और तारीख',
+    desc: 'Turn a Unix timestamp into a readable date in your time zone, or turn a date into Unix seconds and milliseconds.',
+    descBn: 'ইউনিক্স টাইমস্ট্যাম্পকে আপনার সময় অনুযায়ী তারিখে বদলান, বা তারিখ থেকে সেকেন্ড-মিলিসেকেন্ড নিন।',
+    descHi: 'यूनिक्स टाइमस्टैम्प को अपने समय क्षेत्र की तारीख में बदलें, या तारीख से सेकंड और मिलीसेकंड निकालें।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'Timestamp or date',
+    textPlaceholder: '1765300000   or   2026-12-09 21:30',
+    fields: [
+      { name: 'mode', label: 'What you have', type: 'select', value: 'now', options: [
+        { v: 'now', label: 'Right now' }, { v: 'from', label: 'A Unix timestamp' }, { v: 'to', label: 'A date or time' },
+      ] },
+    ],
+    async run({ opts }) {
+      const rows = opts.mode === 'from' ? E.epochToRows(opts.text) : opts.mode === 'to' ? E.dateToRows(opts.text) : E.stampRows(new Date());
+      const body = rows.map(([k, v]) => k.padEnd(18) + '  ' + v).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('time.txt', blob, rows[3][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'jwt-decode', cat: 'dev', name: 'Read a login token', nameBn: 'লগইন টোকেন পড়ুন', nameHi: 'लॉगिन टोकन पढ़ें',
+    desc: 'Paste a JSON web token and see the header and the claims inside it, with the expiry written as a date. The signature is not checked, and nothing is sent anywhere.',
+    descBn: 'JSON ওয়েব টোকেন পেস্ট করুন, ভেতরের হেডার ও দাবিগুলো দেখুন, মেয়াদ তারিখে দেখুন। সই যাচাই হয় না, কিছু পাঠানো হয় না।',
+    descHi: 'JSON वेब टोकन पेस्ट करें, अंदर का हेडर और दावे देखें, समय-सीमा तारीख में देखें। हस्ताक्षर जाँचा नहीं जाता, कुछ भेजा नहीं जाता।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'Paste the token',
+    textPlaceholder: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature',
+    fields: [],
+    async run({ opts }) {
+      const t = E.jwtDecode(opts.text);
+      const body = 'HEADER\n' + JSON.stringify(t.header, null, 2) + '\n\nPAYLOAD\n' + JSON.stringify(t.payload, null, 2) + '\n'
+        + (t.claims.length ? '\nCLAIMS\n' + t.claims.map(([k, v]) => k.padEnd(15) + '  ' + v).join('\n') + '\n' : '')
+        + '\nNOTE\nThe signature was not checked, so this only shows what the token says. Algorithm: ' + t.algorithm
+        + (t.algorithm === 'none' ? ' (unsigned, treat it as untrusted).' : '.') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('token.txt', blob, (t.claims.length ? t.claims.length + ' claims' : 'no time claims') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'token-inspector', cat: 'dev', name: 'Check a token or key', nameBn: 'টোকেন বা কী পরীক্ষা করুন', nameHi: 'टोकन या कुंजी जाँचें',
+    desc: 'Paste an API key, secret or token and see how long it is, what it is made of, how much guessing it would take, and whether it looks like a known kind.',
+    descBn: 'API কী বা টোকেন পেস্ট করুন, দেখুন কত লম্বা, কী দিয়ে তৈরি, আন্দাজ করা কত কঠিন, আর চেনা কোনো ধরন কি না।',
+    descHi: 'API कुंजी या टोकन पेस्ट करें, देखें कितना लंबा है, किससे बना है, अनुमान लगाना कितना कठिन है, और क्या यह जानी-पहचानी किस्म है।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'Paste the token or key',
+    textPlaceholder: 'sk_test_... or a 32-character hex string',
+    fields: [],
+    async run({ opts }) {
+      const r = E.inspectToken(opts.text);
+      const rows = [
+        ['Length', r.length + ' characters'],
+        ['Made of', r.classes.lower + ' small letters, ' + r.classes.upper + ' capitals, ' + r.classes.digits + ' digits, ' + r.classes.symbols + ' symbols'],
+        ['Rough guessing work', 'about ' + r.bits + ' bits, which is ' + r.verdict],
+        ['Looks like', r.shapes.length ? r.shapes.join(', ') : 'no common shape'],
+      ];
+      if (r.repeated) rows.push(['Repeat', 'a character repeats four times or more, which real random keys rarely do']);
+      rows.push(['Reminder', 'any key you paste here has been on screen. If it is live, change it.']);
+      const body = rows.map(([k, v]) => k.padEnd(22) + '  ' + v).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('token-check.txt', blob, r.length + ' characters · ' + r.verdict)];
+    },
+  },
+  {
+    slug: 'mock-data', cat: 'data', name: 'Make sample data', nameBn: 'নমুনা ডেটা বানান', nameHi: 'नमूना डेटा बनाएँ',
+    desc: 'Fill a table with made-up people, orders, companies or support tickets, as CSV or JSON, for testing a sheet or a form.',
+    descBn: 'পরীক্ষার জন্য ভুয়ো মানুষ, অর্ডার, কোম্পানি বা টিকিটের টেবিল CSV বা JSON-এ বানান।',
+    descHi: 'जाँच के लिए नकली लोग, ऑर्डर, कंपनी या टिकट की टेबल CSV या JSON में बनाएँ।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'preset', label: 'What kind of rows', type: 'select', value: 'people', options: [
+        { v: 'people', label: 'People: name, email, phone, city, joined' },
+        { v: 'orders', label: 'Orders: id, date, customer, item, amount, status' },
+        { v: 'companies', label: 'Companies: name, domain, city, people, founded' },
+        { v: 'tickets', label: 'Support tickets: id, opened, subject, raised by, priority, status' },
+      ] },
+      { name: 'rows', label: 'How many rows', type: 'number', value: 10 },
+      { name: 'seed', label: 'Seed (same seed, same rows)', type: 'number', value: 1 },
+      { name: 'format', label: 'Format', type: 'select', value: 'csv', options: [{ v: 'csv', label: 'CSV' }, { v: 'json', label: 'JSON' }] },
+    ],
+    async run({ opts }) {
+      const r = E.mockData({ preset: opts.preset, rows: +opts.rows, seed: +opts.seed, format: opts.format });
+      const json = opts.format === 'json';
+      const blob = E.toBlob(new TextEncoder().encode(r.text), json ? 'application/json' : 'text/plain');
+      return [out(opts.preset + '-sample.' + (json ? 'json' : 'csv'), blob, r.count + ' rows, ' + r.cols.length + ' columns · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'gitignore', cat: 'dev', name: 'Make a .gitignore', nameBn: 'একটা .gitignore বানান', nameHi: '.gitignore बनाएँ',
+    desc: 'Tick the kinds of files in your project and get a .gitignore that keeps junk and secrets out of your commits.',
+    descBn: 'প্রজেক্টে কোন ধরনের ফাইল আছে টিক দিন, কমিট থেকে আবর্জনা আর গোপন ফাইল বাদ রাখার .gitignore পান।',
+    descHi: 'प्रोजेक्ट में किस तरह की फाइलें हैं चुनें, कमिट से कचरा और गोपनीय फाइलें बाहर रखने वाला .gitignore पाएँ।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'node', label: 'Node / JavaScript', type: 'check', value: true },
+      { name: 'python', label: 'Python', type: 'check', value: false },
+      { name: 'macos', label: 'macOS files', type: 'check', value: true },
+      { name: 'windows', label: 'Windows files', type: 'check', value: false },
+      { name: 'vscode', label: 'VS Code settings', type: 'check', value: true },
+      { name: 'jetbrains', label: 'JetBrains settings', type: 'check', value: false },
+      { name: 'java', label: 'Java', type: 'check', value: false },
+      { name: 'go', label: 'Go', type: 'check', value: false },
+      { name: 'rust', label: 'Rust', type: 'check', value: false },
+      { name: 'php', label: 'PHP', type: 'check', value: false },
+      { name: 'dotenv', label: '.env secret files', type: 'check', value: true },
+      { name: 'logs', label: 'Logs and temp files', type: 'check', value: true },
+    ],
+    async run({ opts }) {
+      const keys = Object.keys(opts).filter((k) => opts[k] === true || opts[k] === 'true');
+      const body = E.gitignoreFor(keys);
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('.gitignore', blob, keys.length + ' sets · ' + (body.split('\n').length - 1) + ' lines')];
+    },
+  },
+  {
+    slug: 'commit-helper', cat: 'dev', name: 'Write a commit message', nameBn: 'কমিট মেসেজ লিখুন', nameHi: 'कमिट संदेश लिखें',
+    desc: 'Build a tidy commit message in the usual type(scope): summary shape, or check a message you already wrote.',
+    descBn: 'চেনা type(scope): সারাংশ ছাঁচে কমিট মেসেজ বানান, বা লেখা মেসেজ পরীক্ষা করুন।',
+    descHi: 'जाने-पहचाने type(scope): सारांश ढाँचे में कमिट संदेश बनाएँ, या लिखा हुआ संदेश जाँचें।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'The change in one short line, or a message to check',
+    textPlaceholder: 'add exam photo preset for WBJEE 2026',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', value: 'build', options: [
+        { v: 'build', label: 'Build a message' }, { v: 'check', label: 'Check a message' },
+      ] },
+      { name: 'type', label: 'Type', type: 'select', value: 'feat', options: E.COMMIT_TYPES.map((t) => ({ v: t, label: t })) },
+      { name: 'scope', label: 'Scope (optional)', type: 'text', placeholder: 'exam-presets' },
+      { name: 'body', label: 'Longer note (optional)', type: 'text' },
+      { name: 'breaking', label: 'This breaks something', type: 'check', value: false },
+    ],
+    async run({ opts }) {
+      if (opts.mode === 'check') {
+        const rows = E.checkCommit(opts.text);
+        const body = rows.map(([k, v]) => k.padEnd(18) + '  ' + v).join('\n') + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('commit-check.txt', blob, rows.length + ' checks')];
+      }
+      const msg = E.conventionalCommit({ type: opts.type, scope: opts.scope, subject: opts.text, body: opts.body, breaking: !!opts.breaking });
+      const blob = E.toBlob(new TextEncoder().encode(msg), 'text/plain');
+      return [out('commit-message.txt', blob, msg.split('\n')[0].length + ' characters in the first line')];
+    },
+  },
+  {
+    slug: 'branch-name', cat: 'dev', name: 'Name a branch', nameBn: 'ব্রাঞ্চের নাম দিন', nameHi: 'ब्रांच का नाम दें',
+    desc: 'Turn a description of the work into a clean branch name, or check that a branch name will be accepted.',
+    descBn: 'কাজের বর্ণনা থেকে পরিষ্কার ব্রাঞ্চ নাম বানান, বা নামটা গ্রহণযোগ্য কি না দেখুন।',
+    descHi: 'काम के विवरण से साफ ब्रांच नाम बनाएँ, या जाँचें कि नाम स्वीकार होगा या नहीं।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'What the work is, or a branch name to check',
+    textPlaceholder: 'Fix the photo size preset for WBJEE forms',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', value: 'make', options: [
+        { v: 'make', label: 'Make a branch name' }, { v: 'check', label: 'Check a branch name' },
+      ] },
+      { name: 'prefix', label: 'Prefix', type: 'select', value: 'feature', options: [
+        { v: 'feature', label: 'feature/' }, { v: 'fix', label: 'fix/' }, { v: 'chore', label: 'chore/' }, { v: 'docs', label: 'docs/' }, { v: 'none', label: 'No prefix' },
+      ] },
+      { name: 'maxLength', label: 'Longest name', type: 'number', value: 50 },
+    ],
+    async run({ opts }) {
+      if (opts.mode === 'check') {
+        const rows = E.checkBranchName(opts.text);
+        const body = rows.map(([k, v]) => k.padEnd(12) + '  ' + v).join('\n') + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('branch-check.txt', blob, rows[1][1].slice(0, 40))];
+      }
+      const name = E.branchSlug(opts.text, { prefix: opts.prefix, maxLength: +opts.maxLength });
+      const blob = E.toBlob(new TextEncoder().encode(name + '\n'), 'text/plain');
+      return [out('branch-name.txt', blob, name.length + ' characters')];
+    },
+  },
+  {
+    slug: 'semver', cat: 'dev', name: 'Compare versions', nameBn: 'ভার্সন মিলিয়ে দেখুন', nameHi: 'वर्ज़न तुलना करें',
+    desc: 'See which of two versions is newer, check whether a version fits a range like ^1.2.0, or work out the next version after a release.',
+    descBn: 'দুই ভার্সনের মধ্যে কোনটা নতুন দেখুন, ^1.2.0-এর মতো রেঞ্জে পড়ে কি না দেখুন, বা পরের ভার্সন বের করুন।',
+    descHi: 'दो वर्ज़न में कौन नया है देखें, ^1.2.0 जैसी रेंज में आता है या नहीं जाँचें, या अगला वर्ज़न निकालें।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'The version',
+    textPlaceholder: '1.4.2',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', value: 'compare', options: [
+        { v: 'compare', label: 'Compare with another version' }, { v: 'range', label: 'Check it against a range' }, { v: 'bump', label: 'Work out the next version' },
+      ] },
+      { name: 'other', label: 'The other version, or the range', type: 'text', placeholder: '2.0.0   or   ^1.2.0   or   >=1.0.0 <2.0.0' },
+      { name: 'part', label: 'Which number to raise', type: 'select', value: 'patch', options: [
+        { v: 'major', label: 'Major' }, { v: 'minor', label: 'Minor' }, { v: 'patch', label: 'Patch' }, { v: 'prerelease', label: 'Pre-release' },
+      ] },
+    ],
+    async run({ opts }) {
+      const v = String(opts.text || '').trim();
+      if (!v) throw new Error('Put a version in first, like 1.4.2.');
+      let rows;
+      if (opts.mode === 'compare') {
+        const other = String(opts.other || '').trim();
+        if (!other) throw new Error('Put the second version in the other box.');
+        const c = E.semverCompare(v, other);
+        rows = [
+          ['First', v],
+          ['Second', other],
+          ['Newer', c === 0 ? 'they are the same version' : c > 0 ? v + ' is newer' : other + ' is newer'],
+          ['Sort order', c === 0 ? 'equal' : c > 0 ? v + ' comes after ' + other : v + ' comes before ' + other],
+        ];
+      } else if (opts.mode === 'range') {
+        const range = String(opts.other || '').trim();
+        if (!range) throw new Error('Put a range in the other box, like ^1.2.0.');
+        const ok = E.semverSatisfies(v, range);
+        rows = [['Version', v], ['Range', range], ['Fits', ok ? 'yes, it fits' : 'no, it is outside the range']];
+      } else {
+        const next = E.semverBump(v, opts.part);
+        rows = [['Now', v], ['Next ' + opts.part, next], ['Tag to make', 'v' + next]];
+      }
+      const body = rows.map(([k, x]) => k.padEnd(12) + '  ' + x).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('version.txt', blob, rows[rows.length - 1][1])];
+    },
+  },
+  {
+    slug: 'cron-helper', cat: 'dev', name: 'Read a cron schedule', nameBn: 'ক্রন সময়সূচি পড়ুন', nameHi: 'क्रॉन शेड्यूल पढ़ें',
+    desc: 'Type a five-part cron line and see what each part means, with the next few times it will run in your time zone.',
+    descBn: 'পাঁচ অংশের ক্রন লাইন লিখুন, প্রতিটি অংশের মানে আর আপনার সময়ে পরের কয়েকবার কখন চলবে দেখুন।',
+    descHi: 'पाँच हिस्सों वाली क्रॉन लाइन लिखें, हर हिस्से का मतलब और अपने समय में अगली कुछ बार कब चलेगी देखें।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'The cron line',
+    textPlaceholder: '*/15 9-18 * * 1-5',
+    fields: [
+      { name: 'mode', label: 'What to show', type: 'select', value: 'both', options: [
+        { v: 'both', label: 'Meaning and next runs' }, { v: 'explain', label: 'Only the meaning' }, { v: 'next', label: 'Only the next runs' },
+      ] },
+      { name: 'count', label: 'How many next runs', type: 'number', value: 5 },
+    ],
+    async run({ opts }) {
+      const expr = String(opts.text || '').trim();
+      if (!expr) throw new Error('Put a cron line in first, like 0 9 * * 1-5.');
+      const parts = [];
+      if (opts.mode !== 'next') {
+        const rows = E.cronRows(expr);
+        parts.push('WHAT EACH PART MEANS', rows.map(([k, v]) => k.padEnd(14) + '  ' + v).join('\n'));
+      }
+      let next = [];
+      if (opts.mode !== 'explain') {
+        next = E.cronNext(expr, +opts.count || 5);
+        parts.push('NEXT RUNS IN YOUR TIME ZONE', next.map((d, i) => (i + 1) + '. ' + E.stampLine(d)).join('\n'));
+      }
+      const body = parts.join('\n\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('schedule.txt', blob, next.length ? 'next: ' + E.stampLine(next[0]) : 'meaning only')];
+    },
+  },
+  {
+    slug: 'github-url', cat: 'dev', name: 'Pick apart a GitHub link', nameBn: 'গিটহাব লিংক ভাগ করুন', nameHi: 'GitHub लिंक समझें',
+    desc: 'Paste a GitHub link and see the owner, repository, and whether it points at an issue, a pull request, a file or a release, plus the clone addresses.',
+    descBn: 'গিটহাব লিংক পেস্ট করুন, দেখুন মালিক, রিপো, আর সেটা ইস্যু, পুল রিকোয়েস্ট, ফাইল বা রিলিজ কোথায় যায়, সাথে ক্লোন ঠিকানা।',
+    descHi: 'GitHub लिंक पेस्ट करें, मालिक, रिपॉजिटरी और यह इश्यू, पुल रिक्वेस्ट, फाइल या रिलीज़ किस ओर है देखें, साथ में क्लोन पते।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'The GitHub link',
+    textPlaceholder: 'https://github.com/owner/repo/pull/42',
+    fields: [],
+    async run({ opts }) {
+      const info = E.parseGithubUrl(opts.text);
+      const rows = [
+        ['Owner', info.owner],
+        ['Repository', info.repo],
+        ['Points at', info.kind + (info.number ? ' #' + info.number : '') + (info.ref ? ' ' + info.ref : '') + (info.path ? ' · ' + info.path : '')],
+      ];
+      const body = 'WHAT THIS LINK IS\n' + rows.map(([k, v]) => k.padEnd(16) + '  ' + v).join('\n')
+        + '\n\nADDRESSES YOU CAN USE\n' + E.githubLinks(info).map(([k, v]) => k.padEnd(22) + '  ' + v).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('github-link.txt', blob, info.owner + '/' + info.repo + ' · ' + info.kind)];
+    },
+  },
+  {
+    slug: 'code-image', cat: 'design', name: 'Turn code into an image', nameBn: 'কোডকে ছবি বানান', nameHi: 'कोड को तस्वीर बनाएँ',
+    desc: 'Paste code or text and get a clean picture of it, with line numbers, for a slide, a post or a bug report.',
+    descBn: 'কোড বা লেখা পেস্ট করুন, লাইন নম্বরসহ পরিষ্কার ছবি পান - স্লাইড, পোস্ট বা বাগ রিপোর্টের জন্য।',
+    descHi: 'कोड या टेक्स्ट पेस्ट करें, लाइन नंबर के साथ साफ तस्वीर पाएँ - स्लाइड, पोस्ट या बग रिपोर्ट के लिए।',
+    accept: 'image/*', multiple: false, noFiles: true, bigPreview: true,
+    textInput: 'Your code or text',
+    textPlaceholder: 'const total = items.reduce((a, b) => a + b, 0);',
+    fields: [
+      { name: 'theme', label: 'Colours', type: 'select', value: 'dark', options: [{ v: 'dark', label: 'Dark' }, { v: 'light', label: 'Light' }] },
+      { name: 'fontSize', label: 'Text size', type: 'number', value: 15 },
+      { name: 'padding', label: 'Space around the text', type: 'number', value: 28 },
+      { name: 'numbers', label: 'Line numbers', type: 'check', value: true },
+      { name: 'title', label: 'Small title on top (optional)', type: 'text', placeholder: 'engine.js' },
+    ],
+    async run({ opts }) {
+      if (!String(opts.text || '').trim()) throw new Error('Paste the code or text first.');
+      const c = E.codeImage({ text: opts.text, theme: opts.theme, fontSize: +opts.fontSize, padding: +opts.padding, numbers: !!opts.numbers, title: opts.title });
+      const blob = await E.canvasToBlob(c, 'image/png');
+      return [out('code-image.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
     },
   },
 ];
