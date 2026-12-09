@@ -1137,6 +1137,56 @@ await test('json keys can be sorted and flattened', async () => {
   return 'sorted keys and ' + Object.keys(flat).length + ' dotted keys';
 });
 
+
+await test('request snippets are written for four tools', async () => {
+  const list = E.buildRequests({ method: 'POST', url: 'https://api.example.com/forms?page=2', headers: 'Content-Type: application/json\nX-Key: abc', body: '{"name":"Arindam"}' });
+  const byName = Object.fromEntries(list.map((r) => [r.name, r.text]));
+  if (!byName['request.sh'].startsWith("curl -X POST 'https://api.example.com/forms?page=2'")) throw new Error('curl: ' + byName['request.sh']);
+  if (!byName['request.sh'].includes("-H 'X-Key: abc'")) throw new Error('curl headers: ' + byName['request.sh']);
+  if (!byName['request.sh'].includes('--data-raw')) throw new Error('curl body missing');
+  if (!byName['request-fetch.js'].includes('JSON.stringify({"name":"Arindam"})')) throw new Error('fetch body: ' + byName['request-fetch.js']);
+  if (!byName['request-axios.js'].includes('axios.post(')) throw new Error('axios: ' + byName['request-axios.js']);
+  if (!byName['request-httpie.sh'].includes('http POST https://api.example.com/forms?page=2')) throw new Error('httpie: ' + byName['request-httpie.sh']);
+  if (!byName['query-parameters.txt'].includes('page = 2')) throw new Error('query list missing');
+  const getOnly = E.buildRequests({ method: 'GET', url: 'https://a.example/x' });
+  if (getOnly.some((r) => r.text.includes('--data-raw'))) throw new Error('GET got a body');
+  let threw = false;
+  try { E.buildRequests({ url: 'example.com/x' }); } catch { threw = true; }
+  if (!threw) throw new Error('address without a scheme was accepted');
+  return '4 snippets plus the query list, GET kept bodyless, bad address refused';
+});
+
+await test('regex finds matches, groups and positions', async () => {
+  const r = E.regexRun('GD 2026 and IBPS 2027', '(\\d{4})', 'g');
+  if (!r.ok || r.matches.length !== 2) throw new Error('matches: ' + JSON.stringify(r.matches));
+  if (r.matches[1].text !== '2027' || r.matches[1].index !== 17) throw new Error('position: ' + JSON.stringify(r.matches[1]));
+  if (r.matches[0].groups[0] !== '2026') throw new Error('group: ' + JSON.stringify(r.matches[0].groups));
+  const single = E.regexRun('a1b2', '\\d', '');
+  if (single.matches.length !== 1) throw new Error('no-flag run should stop at the first match');
+  const bad = E.regexRun('text', '([a-z');
+  if (bad.ok || !bad.error) throw new Error('broken pattern was accepted');
+  const empty = E.regexRun('abc', '');
+  if (empty.ok) throw new Error('empty pattern was accepted');
+  return 'positions, groups, single match and a broken pattern all handled';
+});
+
+await test('regex highlight marks the matches and stays safe', async () => {
+  const html = E.regexHighlight('pay 100 and 250 now', '\\d+', 'g');
+  if (!html.includes('<mark>100</mark>') || !html.includes('<mark>250</mark>')) throw new Error('highlight: ' + html);
+  const unsafe = E.regexHighlight('<b>x</b> 12', '\\d+', 'g');
+  if (unsafe.includes('<b>')) throw new Error('html from the text was not escaped: ' + unsafe);
+  if (E.regexHighlight('nothing here', '\\d+', 'g') !== '') throw new Error('no-match case should return empty');
+  return 'matches marked, text escaped, no-match handled';
+});
+
+await test('regex split and escape behave', async () => {
+  const parts = E.regexSplit('a1b22c', '\\d+');
+  if (parts.join('|') !== 'a|b|c') throw new Error('split: ' + JSON.stringify(parts));
+  if (E.regexEscape('a.b*c?') !== 'a\\.b\\*c\\?') throw new Error('escape: ' + E.regexEscape('a.b*c?'));
+  if (E.REGEX_REFERENCE.length < 10) throw new Error('reference sheet too short');
+  return 'split into 3 parts, escape correct, reference has ' + E.REGEX_REFERENCE.length + ' entries';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

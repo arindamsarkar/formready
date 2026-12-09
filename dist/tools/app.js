@@ -413,6 +413,7 @@ function render() {
     panel.append(list);
   }
 
+  let livePaint = null;
   if (tool.textInput) {
     const box = el('label', 'field widefield');
     box.append(el('span', null, tool.textInput === true ? 'Text' : tool.textInput));
@@ -433,6 +434,7 @@ function render() {
       };
       ta.addEventListener('input', paint);
       paint();
+      livePaint = paint;
       panel.append(live);
     }
   }
@@ -465,6 +467,13 @@ function render() {
     }
     panel.append(form);
     if (tool.fields.some((f) => f.name === 'preset')) { const info = el('div', 'presetinfo'); info.id = 'presetinfo'; panel.append(info); }
+  }
+  // a live panel can depend on the fields too, so repaint when any of them changes
+  if (livePaint) {
+    for (const inp of panel.querySelectorAll('input, select, textarea')) {
+      inp.addEventListener('input', livePaint);
+      inp.addEventListener('change', livePaint);
+    }
   }
 
   const run = el('button', 'primary wide', t('run'));

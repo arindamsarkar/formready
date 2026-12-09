@@ -2989,6 +2989,134 @@ export function jsonFlatten(value, prefix = '', out = {}) {
   return out;
 }
 
+/* ---------- request snippets and regex (B11) ---------- */
+
+export function parseHeaderLines(text) {
+  const rows = [];
+  for (const line of String(text == null ? '' : text).split('\n')) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const i = t.indexOf(':');
+    if (i < 1) continue;
+    rows.push([t.slice(0, i).trim(), t.slice(i + 1).trim()]);
+  }
+  return rows;
+}
+
+export function buildRequests({ method = 'GET', url = '', headers = '', body = '' } = {}) {
+  const m = String(method || 'GET').toUpperCase();
+  const target = String(url || '').trim();
+  if (!target) throw new Error('Put in the address you want to call first.');
+  if (!/^https?:\/\//i.test(target)) throw new Error('The address should start with http:// or https://');
+  const head = parseHeaderLines(headers);
+  const payload = String(body || '').trim();
+  let parsed = null;
+  if (payload) { try { parsed = JSON.parse(payload); } catch { parsed = null; } }
+  const hasBody = payload.length > 0 && m !== 'GET' && m !== 'HEAD';
+  const out = [];
+
+  const curlLines = ["curl -X " + m + " '" + target + "'"];
+  for (const [k, v] of head) curlLines.push("  -H '" + k + ": " + v.replace(/'/g, "'\\''") + "'");
+  if (hasBody) curlLines.push("  --data-raw '" + payload.replace(/'/g, "'\\''") + "'");
+  out.push({ name: 'request.sh', text: curlLines.join(' \\\n') + '\n', note: 'cURL' });
+
+  const fetchHead = head.length ? '  headers: { ' + head.map(([k, v]) => JSON.stringify(k) + ': ' + JSON.stringify(v)).join(', ') + ' },\n' : '';
+  const fetchBody = hasBody ? '  body: ' + (parsed ? 'JSON.stringify(' + JSON.stringify(parsed) + ')' : JSON.stringify(payload)) + ',\n' : '';
+  const fetchText = 'const res = await fetch(' + JSON.stringify(target) + ', {\n  method: ' + JSON.stringify(m) + ',\n' + fetchHead + fetchBody + '});\nif (!res.ok) throw new Error("HTTP " + res.status);\nconst data = await res.json();\n';
+  out.push({ name: 'request-fetch.js', text: fetchText, note: 'fetch' });
+
+  const axArgs = [JSON.stringify(target)];
+  if (hasBody) axArgs.push(parsed ? JSON.stringify(parsed) : JSON.stringify(payload));
+  const axOpts = head.length ? '{ headers: { ' + head.map(([k, v]) => JSON.stringify(k) + ': ' + JSON.stringify(v)).join(', ') + ' } }' : '';
+  if (axOpts) axArgs.push(axOpts);
+  const axMethod = m.toLowerCase() === 'delete' ? 'delete' : m.toLowerCase();
+  const axText = 'import axios from "axios";\n\nconst { data } = await axios.' + axMethod + '(' + axArgs.join(', ') + ');\n';
+  out.push({ name: 'request-axios.js', text: axText, note: 'axios' });
+
+  const httpParts = ['http ' + m + ' ' + target];
+  for (const [k, v] of head) httpParts.push(k + ':' + v);
+  if (hasBody) httpParts.push("<<< '" + payload.replace(/'/g, "'\\''") + "'");
+  out.push({ name: 'request-httpie.sh', text: httpParts.join(' ') + '\n', note: 'HTTPie' });
+
+  if (target.includes('?')) {
+    const u = new URL(target);
+    const params = [...u.searchParams.entries()];
+    if (params.length) out.push({ name: 'query-parameters.txt', text: params.map(([k, v]) => k + ' = ' + v).join('\n') + '\n', note: params.length + ' parameter(s) in the address' });
+  }
+  return out;
+}
+
+/* ---------- regular expressions ---------- */
+
+export function regexRun(text, pattern, flags = 'g') {
+  const src = String(pattern == null ? '' : pattern);
+  if (!src) return { ok: false, error: 'Type a pattern first.', matches: [] };
+  let re;
+  try { re = new RegExp(src, String(flags || '').replace(/[^gimsuy]/g, '')); }
+  catch (e) { return { ok: false, error: e.message.replace(/^Invalid regular expression:\s*/, 'Invalid pattern: '), matches: [] }; }
+  const subject = String(text == null ? '' : text);
+  const matches = [];
+  if (re.global) {
+    let guard = 0;
+    for (const m of subject.matchAll(re)) {
+      matches.push({ text: m[0], index: m.index, groups: m.slice(1) });
+      if (++guard > 5000) break;
+      if (m[0] === '') re.lastIndex++;
+    }
+  } else {
+    const m = re.exec(subject);
+    if (m) matches.push({ text: m[0], index: m.index, groups: m.slice(1) });
+  }
+  return { ok: true, error: '', matches, re };
+}
+
+export function regexSplit(text, pattern, flags = '') {
+  const r = regexRun(text, pattern, String(flags || '').replace('g', ''));
+  if (!r.ok) throw new Error(r.error);
+  return String(text == null ? '' : text).split(r.re).map((s) => s);
+}
+
+export function regexEscape(text) {
+  return String(text == null ? '' : text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/* the highlighted text, as safe html, for the live tester */
+export function regexHighlight(text, pattern, flags = 'g') {
+  const subject = String(text == null ? '' : text);
+  const r = regexRun(subject, pattern, flags);
+  if (!r.ok || !r.matches.length) return '';
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let out = '', at = 0;
+  for (const m of r.matches) {
+    if (m.index < at) continue;
+    out += esc(subject.slice(at, m.index)) + '<mark>' + esc(m.text) + '</mark>';
+    at = m.index + m.text.length;
+  }
+  out += esc(subject.slice(at));
+  return out;
+}
+
+export const REGEX_REFERENCE = [
+  ['.', 'any single character'],
+  ['\\d', 'a digit, \\D anything but a digit'],
+  ['\\w', 'a letter, digit or underscore, \\W the opposite'],
+  ['\\s', 'a space, tab or line break, \\S the opposite'],
+  ['^', 'the start of the text, or of a line with the m flag'],
+  ['$', 'the end of the text, or of a line with the m flag'],
+  ['*', 'zero or more of the thing before it'],
+  ['+', 'one or more of the thing before it'],
+  ['?', 'zero or one, or makes the thing before it lazy'],
+  ['{2,5}', 'between two and five times'],
+  ['[abc]', 'any one of a, b or c'],
+  ['[^abc]', 'any character except a, b or c'],
+  ['(abc)', 'a group you can read back'],
+  ['(?:abc)', 'a group you do not want to read back'],
+  ['a|b', 'a or b'],
+  ['\\b', 'a word boundary'],
+  ['(?=abc)', 'a lookahead: what follows must match'],
+  ['(?<=abc)', 'a lookbehind: what comes before must match'],
+];
+
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {
   return files.map((f, i) => {
     const n = String(start + i).padStart(pad, '0');

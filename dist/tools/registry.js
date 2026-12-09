@@ -1791,6 +1791,82 @@ export const tools = [
     },
   },
 
+  {
+    slug: 'request-builder', cat: 'dev', name: 'Write a request for me', nameBn: 'রিকোয়েস্ট লিখে দিন', nameHi: 'रिक्वेस्ट लिखें',
+    desc: 'Fill in a method, an address, the headers and the body once, and get the same call written for cURL, fetch, axios and HTTPie.',
+    descBn: 'একবার পদ্ধতি, ঠিকানা, হেডার আর বডি দিন, একই কল cURL, fetch, axios আর HTTPie-তে লিখে পাবেন।',
+    descHi: 'एक बार तरीका, पता, हेडर और बॉडी दें, वही कॉल cURL, fetch, axios और HTTPie में लिखा मिले।',
+    accept: '', multiple: false, noFiles: true,
+    textPair: ['Headers, one per line (for example Content-Type: application/json)', 'Body (JSON or form data, leave empty for a GET)'],
+    textPlaceholder: 'one header per line',
+    fields: [
+      { name: 'method', label: 'Method', type: 'select', value: 'GET', options: [
+        { v: 'GET', label: 'GET' }, { v: 'POST', label: 'POST' }, { v: 'PUT', label: 'PUT' }, { v: 'PATCH', label: 'PATCH' }, { v: 'DELETE', label: 'DELETE' },
+      ] },
+      { name: 'url', label: 'Address', type: 'text', placeholder: 'https://api.example.com/forms' },
+    ],
+    async run({ opts }) {
+      const list = E.buildRequests({ method: opts.method, url: opts.url, headers: opts.text1, body: opts.text2 });
+      return list.map((r) => out(r.name, E.toBlob(new TextEncoder().encode(r.text), 'text/plain'), r.note + ' · ' + r.text.split('\n').length + ' lines'));
+    },
+  },
+  {
+    slug: 'regex-studio', cat: 'dev', name: 'Test a regular expression', nameBn: 'রেগুলার এক্সপ্রেশন পরীক্ষা', nameHi: 'रेगुलर एक्सप्रेशन जाँचें',
+    desc: 'Type a pattern and watch the matches light up in your text, then copy the list of matches, split the text on the pattern, or escape text into a safe pattern.',
+    descBn: 'প্যাটার্ন লিখুন, লেখার মধ্যে মিলগুলো জ্বলে উঠবে; তারপর মিলের তালিকা কপি করুন, প্যাটার্নে ভাগ করুন, বা লেখা থেকে নিরাপদ প্যাটার্ন বানান।',
+    descHi: 'पैटर्न लिखें, टेक्स्ट में मैच चमक उठेंगे; फिर मैच की सूची कॉपी करें, पैटर्न पर बाँटें, या टेक्स्ट से सुरक्षित पैटर्न बनाएँ।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'paste the text to search in',
+    fields: [
+      { name: 'pattern', label: 'Pattern', type: 'text', placeholder: '\\d{4}' },
+      { name: 'flags', label: 'Flags', type: 'text', value: 'g' },
+      { name: 'action', label: 'What to give me', type: 'select', value: 'matches', options: [
+        { v: 'matches', label: 'The list of matches' }, { v: 'split', label: 'The text split on the pattern' },
+        { v: 'escape', label: 'The text escaped into a pattern' }, { v: 'reference', label: 'A pattern reference sheet' },
+      ] },
+    ],
+    live: (text) => {
+      const pattern = (document.querySelector('[name=pattern]') || {}).value || '';
+      const flags = (document.querySelector('[name=flags]') || {}).value || 'g';
+      if (!pattern.trim()) return [{ label: 'Matches', value: '0' }, { label: 'Tip', value: 'Type a pattern above' }];
+      const r = E.regexRun(text, pattern, flags);
+      if (!r.ok) return [{ label: 'Pattern problem', value: r.error }];
+      const rows = [{ label: 'Matches', value: String(r.matches.length) }];
+      const withGroups = r.matches.find((m) => m.groups.length);
+      if (withGroups) rows.push({ label: 'Groups in the first match', value: withGroups.groups.map((g) => g === undefined ? '-' : g).join(' | ') });
+      rows.push({ label: 'Your text with the matches marked', value: E.regexHighlight(text, pattern, flags) || '<p class="fine">No matches in this text yet.</p>', html: true });
+      return rows;
+    },
+    async run({ opts }) {
+      const src = opts.text || '';
+      const pattern = (opts.pattern || '').trim();
+      if (opts.action === 'reference') {
+        const body = E.REGEX_REFERENCE.map(([p, d]) => p.padEnd(10) + '  ' + d).join('\n') + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('regex-reference.txt', blob, E.REGEX_REFERENCE.length + ' patterns explained')];
+      }
+      if (!src.trim()) throw new Error('Paste the text you want to search first.');
+      if (opts.action === 'escape') {
+        const body = E.regexEscape(src) + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('escaped-pattern.txt', blob, 'safe to paste into a pattern')];
+      }
+      if (!pattern) throw new Error('Type a pattern first.');
+      if (opts.action === 'split') {
+        const parts = E.regexSplit(src, pattern, opts.flags);
+        const body = parts.map((p, i) => (i + 1) + '. ' + p).join('\n') + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('split-parts.txt', blob, parts.length + ' part(s)')];
+      }
+      const r = E.regexRun(src, pattern, opts.flags);
+      if (!r.ok) throw new Error(r.error);
+      if (!r.matches.length) throw new Error('That pattern does not match anything in this text.');
+      const body = r.matches.map((m, i) => (i + 1) + '. "' + m.text + '" at position ' + m.index + (m.groups.length ? '  groups: ' + m.groups.map((g) => g === undefined ? '-' : g).join(', ') : '')).join('\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('matches.txt', blob, r.matches.length + ' match(es)')];
+    },
+  },
+
   /* ---------------- DESIGN (B4) ---------------- */
   {
     slug: 'color-info', cat: 'design', name: 'Colour values', nameBn: 'রঙের মান', nameHi: 'रंग के मान',
