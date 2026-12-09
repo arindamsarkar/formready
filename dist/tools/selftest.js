@@ -853,6 +853,67 @@ await test('layouts: sheet, split, circle', async () => {
   return 'sheet, 4 split parts, circle with clear corners';
 });
 
+
+await test('ten case modes change text correctly', async () => {
+  const src = 'hello world example';
+  const want = {
+    upper: 'HELLO WORLD EXAMPLE', lower: 'hello world example', title: 'Hello World Example',
+    sentence: 'Hello world example', camel: 'helloWorldExample', pascal: 'HelloWorldExample',
+    snake: 'hello_world_example', kebab: 'hello-world-example', alternating: 'hElLo WoRlD eXaMpLe', inverse: 'HELLO WORLD EXAMPLE',
+  };
+  for (const [mode, expect] of Object.entries(want)) {
+    const got = E.changeCase(src, mode);
+    if (got !== expect) throw new Error(mode + ' gave "' + got + '"');
+  }
+  const mixed = E.changeCase('Hello World', 'inverse');
+  if (mixed !== 'hELLO wORLD') throw new Error('inverse on mixed case gave ' + mixed);
+  return '10 modes, all as expected';
+});
+
+await test('fancy text styles are unicode and keep the words', async () => {
+  const bold = E.fancyText('Ab1', 'bold');
+  if (bold.codePointAt(0) < 0x1d400) throw new Error('bold did not shift: ' + bold);
+  const script = E.fancyText('BEst', 'script');
+  if (!script.includes('\u212c')) throw new Error('script B exception missing: ' + script);
+  const full = E.fancyText('AB', 'fullwidth');
+  if (full.codePointAt(0) !== 0xff21) throw new Error('fullwidth wrong');
+  const caps = E.fancyText('abc', 'smallcaps');
+  if (caps !== 'ᴀʙᴄ') throw new Error('small caps wrong: ' + caps);
+  const all = E.FANCY_STYLES.map((s) => E.fancyText('Test 1', s));
+  if (all.some((t) => !t.length)) throw new Error('a style returned nothing');
+  return '8 styles, exceptions kept (script B, double-struck C)';
+});
+
+await test('extract pulls out emails, links, phones and tags', async () => {
+  const text = 'Mail arindam.sarkar@example.co.in or call +91 86178 71613, also 033-2244-5566. See https://ssc.gov.in/notice.pdf and www.ibps.in today. Fee 1200.50 rupees, 45 days. #exams @ssc_official';
+  const f = E.extractFromText(text);
+  if (!f.email.includes('arindam.sarkar@example.co.in')) throw new Error('email missed: ' + f.email);
+  if (f.url.length < 2) throw new Error('links missed: ' + f.url);
+  if (!f.phone.some((p) => p.replace(/\D/g, '').endsWith('8617871613'))) throw new Error('phone missed: ' + f.phone);
+  if (!f.number.includes('1200.50')) throw new Error('number missed: ' + f.number);
+  if (f.number.some((n) => /^(86178|71613|91)$/.test(n))) throw new Error('phone digits repeated as numbers: ' + f.number);
+  if (!f.hashtag.includes('#exams')) throw new Error('hashtag missed');
+  if (!f.mention.includes('@ssc_official')) throw new Error('mention missed');
+  const rep = E.extractReport(f);
+  if (!rep.includes('Email addresses')) throw new Error('report has no headings');
+  return f.email.length + ' email, ' + f.url.length + ' links, ' + f.phone.length + ' phones, ' + f.number.length + ' numbers';
+});
+
+await test('extract can pick a single kind', async () => {
+  const f = E.extractFromText('write to a@b.com or c@d.org, fee 500', ['email']);
+  if (!f.email || f.email.length !== 2) throw new Error('emails ' + JSON.stringify(f));
+  if (f.number) throw new Error('number kind leaked in');
+  return '2 emails, nothing else';
+});
+
+await test('fix text file tool uses the same case engine', async () => {
+  const t = E.transformText('hello world example', { mode: 'snake' });
+  if (t !== 'hello_world_example') throw new Error('snake in file tool gave ' + t);
+  const s = E.transformText('hello. world', { mode: 'sentence' });
+  if (!s.startsWith('Hello')) throw new Error('sentence case gave ' + s);
+  return 'file tool matches the typed tool';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

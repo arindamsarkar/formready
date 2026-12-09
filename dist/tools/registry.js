@@ -1242,7 +1242,7 @@ export const tools = [
     descHi: 'छोटे/बड़े अक्षर, स्पेस, पंक्तियाँ क्रम में, खोजें-बदलें।',
     accept: '.txt,.csv,.md,.json,text/plain,text/csv', multiple: false,
     fields: [
-      { name: 'mode', label: 'Change', type: 'select', value: 'clean', options: [{ v: 'clean', label: 'Tidy spaces and blank lines' }, { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' }, { v: 'none', label: 'No case change' }] },
+      { name: 'mode', label: 'Change', type: 'select', value: 'clean', options: [{ v: 'clean', label: 'Tidy spaces and blank lines' }, { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' }, { v: 'sentence', label: 'Sentence case' }, { v: 'snake', label: 'snake_case' }, { v: 'kebab', label: 'kebab-case' }, { v: 'none', label: 'No case change' }] },
       { name: 'find', label: 'Find', type: 'text' },
       { name: 'replace', label: 'Replace with', type: 'text' },
       { name: 'sortLines', label: 'Sort lines A to Z', type: 'check' },
@@ -1270,6 +1270,80 @@ export const tools = [
       }
       const text = lines.join('\n') + '\n';
       return [out('word-count.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), lines.length + ' file(s)')];
+    },
+  },
+  /* ---------------- TEXT (B6) ---------------- */
+  {
+    slug: 'change-case', cat: 'text', name: 'Change the case of your text', nameBn: 'লেখার হাত বদলান', nameHi: 'लिखे का केस बदलें',
+    desc: 'Ten ways at once: UPPER, lower, Title Case, Sentence case, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg and iNVERSE.',
+    descBn: 'একসাথে দশ রকম: বড় হাত, ছোট হাত, শিরোনাম, বাক্য, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg আর উল্টো হাত।',
+    descHi: 'एक साथ दस तरह: बड़े अक्षर, छोटे अक्षर, शीर्षक, वाक्य, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg और उलटा।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'paste or type here',
+    fields: [
+      { name: 'mode', label: 'Change to', type: 'select', value: 'upper', options: [
+        { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' },
+        { v: 'sentence', label: 'Sentence case' }, { v: 'camel', label: 'camelCase' }, { v: 'pascal', label: 'PascalCase' },
+        { v: 'snake', label: 'snake_case' }, { v: 'kebab', label: 'kebab-case' }, { v: 'alternating', label: 'aLtErNaTiNg' }, { v: 'inverse', label: 'iNVERSE the case' },
+      ] },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type or paste some text first.');
+      const changed = E.changeCase(src, opts.mode);
+      const blob = E.toBlob(new TextEncoder().encode(changed), 'text/plain');
+      const words = changed.trim() ? changed.trim().split(/\s+/).length : 0;
+      return [out('case-' + opts.mode + '.txt', blob, words + (words === 1 ? ' word' : ' words') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'fancy-text', cat: 'text', name: 'Fancy text for posts', nameBn: 'পোস্টের জন্য ফ্যান্সি লেখা', nameHi: 'पोस्ट के लिए फ़ैंसी टेक्स्ट',
+    desc: 'Eight decorative styles made of ordinary unicode characters, so they paste anywhere without a special font.',
+    descBn: 'সাধারণ ইউনিকোড অক্ষরে আটটি সাজানো স্টাইল, যে কোনো জায়গায় পেস্ট করা যায়, আলাদা ফন্ট লাগে না।',
+    descHi: 'आम यूनिकोड अक्षरों से आठ सजीले स्टाइल, कहीं भी पेस्ट हों, अलग फ़ॉन्ट नहीं चाहिए।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'type here',
+    fields: [
+      { name: 'style', label: 'Style', type: 'select', value: 'bold', options: [
+        { v: 'bold', label: 'Bold' }, { v: 'italic', label: 'Italic' }, { v: 'script', label: 'Script' }, { v: 'double', label: 'Double struck' },
+        { v: 'mono', label: 'Monospace' }, { v: 'circled', label: 'Circled' }, { v: 'fullwidth', label: 'Wide' }, { v: 'smallcaps', label: 'Small caps' },
+      ] },
+      { name: 'all', label: 'Show all eight at once', type: 'select', value: 'no', options: [{ v: 'no', label: 'No, just the one I picked' }, { v: 'yes', label: 'Yes, all eight' }] },
+    ],
+    warn: 'These styles are ordinary unicode characters, so they copy and paste anywhere. Screen readers may read them oddly, so keep the real words somewhere too.',
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type or paste some text first.');
+      let body;
+      if (opts.all === 'yes') body = E.FANCY_STYLES.map((s) => s + ':\n' + E.fancyText(src, s)).join('\n\n') + '\n';
+      else body = E.fancyText(src, opts.style) + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('fancy-' + (opts.all === 'yes' ? 'all' : opts.style) + '.txt', blob, src.length + ' characters in · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'extract-text', cat: 'text', name: 'Pick out emails, links and numbers', nameBn: 'ইমেল, লিংক আর নম্বর বেছে নিন', nameHi: 'ईमेल, लिंक और नंबर छाँटें',
+    desc: 'Drop in a page of messy text and get the email addresses, links, phone numbers, plain numbers, hashtags and mentions listed neatly.',
+    descBn: 'এলোমেলো লেখা দিন, ইমেল, লিংক, ফোন নম্বর, সংখ্যা, হ্যাশট্যাগ আর মেনশন পরিষ্কার তালিকায় পান।',
+    descHi: 'उलझा हुआ लिखा डालें, ईमेल, लिंक, फ़ोन नंबर, संख्या, हैशटैग और मेंशन साफ़ सूची में मिलें।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Paste the text',
+    textPlaceholder: 'paste a message, a page or a list here',
+    fields: [
+      { name: 'kinds', label: 'What to pick out', type: 'select', value: 'all', options: [
+        { v: 'all', label: 'Everything' }, { v: 'email', label: 'Email addresses only' }, { v: 'url', label: 'Links only' },
+        { v: 'phone', label: 'Phone numbers only' }, { v: 'number', label: 'Numbers only' }, { v: 'hashtag', label: 'Hashtags only' }, { v: 'mention', label: 'Mentions only' },
+      ] },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Paste some text first.');
+      const kinds = opts.kinds === 'all' ? E.EXTRACT_KINDS : [opts.kinds];
+      const found = E.extractFromText(src, kinds);
+      const total = Object.values(found).reduce((a, l) => a + l.length, 0);
+      if (!total) throw new Error('Nothing of that kind was found in this text.');
+      const report = E.extractReport(found);
+      const blob = E.toBlob(new TextEncoder().encode(report), 'text/plain');
+      return [out('extracted.txt', blob, total + (total === 1 ? ' item' : ' items') + ' found · ' + E.fmtKB(blob.size))];
     },
   },
   /* ---------------- EVERYDAY (B4) ---------------- */

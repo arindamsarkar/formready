@@ -1738,6 +1738,99 @@ export async function layoutImages(items, { mode = 'contact', cols = 3, gap = 12
   });
   return [{ canvas: c, name: 'sheet' }];
 }
+/* ---------- B6: text tools ---------- */
+const capWord = (w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w);
+
+export function changeCase(text, mode = 'upper') {
+  const t = String(text == null ? '' : text);
+  const tokens = t.trim().split(/[^0-9A-Za-z\u00c0-\u024f]+/).filter(Boolean);
+  if (mode === 'upper') return t.toUpperCase();
+  if (mode === 'lower') return t.toLowerCase();
+  if (mode === 'title') return t.replace(/\S+/g, capWord);
+  if (mode === 'sentence') {
+    const lower = t.toLowerCase();
+    return lower.replace(/(^\s*[a-z\u00c0-\u024f]|[.!?]\s+[a-z\u00c0-\u024f])/g, (m) => m.toUpperCase());
+  }
+  if (mode === 'camel') return tokens.map((w, i) => (i === 0 ? w.toLowerCase() : capWord(w))).join('');
+  if (mode === 'pascal') return tokens.map(capWord).join('');
+  if (mode === 'snake') return tokens.map((w) => w.toLowerCase()).join('_');
+  if (mode === 'kebab') return tokens.map((w) => w.toLowerCase()).join('-');
+  if (mode === 'alternating') { let i = 0; return t.replace(/[a-z\u00c0-\u024f]/gi, (c) => (i++ % 2 ? c.toUpperCase() : c.toLowerCase())); }
+  if (mode === 'inverse') return t.replace(/[a-zA-Z\u00c0-\u024f]/g, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
+  return t;
+}
+
+const FANCY = {
+  bold: { up: 0x1d400, low: 0x1d41a, dig: 0x1d7ce },
+  italic: { up: 0x1d434, low: 0x1d44e, dig: 0, lowExcept: { h: '\u210e' } },
+  script: {
+    up: 0x1d49c, low: 0x1d4b6, dig: 0,
+    upExcept: { B: '\u212c', E: '\u2130', F: '\u2131', H: '\u210b', I: '\u2110', L: '\u2112', M: '\u2133', R: '\u211b' },
+    lowExcept: { e: '\u212f', g: '\u210a', o: '\u2134' },
+  },
+  double: { up: 0x1d538, low: 0x1d552, dig: 0x1d7d8, upExcept: { C: '\u2102', H: '\u210d', N: '\u2115', P: '\u2119', Q: '\u211a', R: '\u211d', Z: '\u2124' } },
+  mono: { up: 0x1d670, low: 0x1d68a, dig: 0x1d7f6 },
+  circled: { up: 0x24b6, low: 0x24d0, dig: 0 },
+  fullwidth: { up: 0xff21, low: 0xff41, dig: 0xff10 },
+  smallcaps: { map: { a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ' } },
+};
+
+export const FANCY_STYLES = ['bold', 'italic', 'script', 'double', 'mono', 'circled', 'fullwidth', 'smallcaps'];
+
+export function fancyText(text, style = 'bold') {
+  const conf = FANCY[style] || FANCY.bold;
+  if (conf.map) return String(text == null ? '' : text).toLowerCase().replace(/[a-z]/g, (c) => conf.map[c] || c);
+  let out = '';
+  for (const ch of String(text == null ? '' : text)) {
+    const code = ch.codePointAt(0);
+    if (ch >= 'A' && ch <= 'Z') {
+      const ex = conf.upExcept && conf.upExcept[ch];
+      out += ex || String.fromCodePoint(conf.up + (code - 65));
+    } else if (ch >= 'a' && ch <= 'z') {
+      const ex = conf.lowExcept && conf.lowExcept[ch];
+      out += ex || String.fromCodePoint(conf.low + (code - 97));
+    } else if (ch >= '0' && ch <= '9' && conf.dig) {
+      out += String.fromCodePoint(conf.dig + (code - 48));
+    } else out += ch;
+  }
+  return out;
+}
+
+export const EXTRACT_KINDS = ['email', 'url', 'number', 'phone', 'hashtag', 'mention'];
+
+export function extractFromText(text, kinds = EXTRACT_KINDS) {
+  const t = String(text == null ? '' : text);
+  const found = {};
+  const uniq = (list) => [...new Set(list.map((v) => v.replace(/[.,;:]$/, '')))];
+  if (kinds.includes('email')) found.email = uniq(t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []);
+  if (kinds.includes('url')) found.url = uniq(t.match(/(?:https?:\/\/|www\.)[^\s<>"')]+/gi) || []);
+  if (kinds.includes('phone')) {
+    const raw = t.match(/(?:\+?\d[\d\s().-]{7,16}\d)/g) || [];
+    found.phone = uniq(raw.filter((p) => { const digits = p.replace(/\D/g, ''); return digits.length >= 10 && digits.length <= 13; }));
+  }
+  if (kinds.includes('number')) {
+    // when phone numbers are also being pulled out, do not list their digits again as plain numbers
+    let rest = t;
+    for (const p of (found.phone || [])) rest = rest.split(p).join(' ');
+    found.number = uniq((rest.match(/(?<![\w.])\d+(?:[.,]\d+)?/g) || []));
+  }
+  if (kinds.includes('hashtag')) found.hashtag = uniq(t.match(/#[\w\u0900-\u097f]+/g) || []);
+  if (kinds.includes('mention')) found.mention = uniq(t.match(/(?<![\w.])@[A-Za-z0-9_.]+/g) || []);
+  return found;
+}
+
+export function extractReport(found) {
+  const names = { email: 'Email addresses', url: 'Links', phone: 'Phone numbers', number: 'Numbers', hashtag: 'Hashtags', mention: 'Mentions' };
+  const lines = [];
+  for (const k of EXTRACT_KINDS) {
+    if (!found[k]) continue;
+    lines.push(names[k] + ' (' + found[k].length + ')');
+    if (!found[k].length) lines.push('  nothing found');
+    for (const v of found[k]) lines.push('  ' + v);
+    lines.push('');
+  }
+  return lines.join('\n').trim() + '\n';
+}
 /* ---------- synthetic sample files (for "try a sample") ---------- */
 export async function syntheticFile(kind) {
   if (kind === 'pdf') {
@@ -2093,10 +2186,7 @@ export function cleanCsv(text, { dedupe = true, dropEmpty = true, trim = true, d
 
 export function transformText(text, { mode = 'trim', find = '', replace = '', sortLines = false, dedupeLines = false } = {}) {
   let t = text;
-  if (mode === 'upper') t = t.toUpperCase();
-  else if (mode === 'lower') t = t.toLowerCase();
-  else if (mode === 'title') t = t.replace(/\w\S*/g, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
-  else if (mode === 'sentences') t = t.replace(/(^\s*\w|[.!?]\s+\w)/g, (c) => c.toUpperCase());
+  if (['upper', 'lower', 'title', 'sentence', 'sentences', 'camel', 'pascal', 'snake', 'kebab', 'alternating', 'inverse'].includes(mode)) t = changeCase(t, mode === 'sentences' ? 'sentence' : mode);
   if (mode === 'trim' || mode === 'clean') t = t.split('\n').map((l) => l.trim()).join('\n');
   if (mode === 'clean') t = t.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
   if (find) t = t.split(find).join(replace);

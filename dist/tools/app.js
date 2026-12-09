@@ -510,7 +510,20 @@ async function showResults(list) {
     const dl = el('button', 'secondary', t('download'));
     dl.onclick = () => E.download(r.blob, r.name);
     meta.append(dl);
+    if (r.blob.type === 'text/plain') {
+      const cp = el('button', 'linkbtn', 'Copy text');
+      cp.onclick = async () => {
+        try { await navigator.clipboard.writeText(await r.blob.text()); cp.textContent = 'Copied'; }
+        catch { cp.textContent = 'Copy failed, use Download'; }
+      };
+      meta.append(cp);
+    }
     row.append(meta);
+    if (r.blob.type === 'text/plain' && r.blob.size < 6000) {
+      const pre = el('pre', 'txtpreview', '');
+      pre.textContent = (await r.blob.text()).slice(0, 1200);
+      row.append(pre);
+    }
     box.append(row);
   }
   if (list.length > 1) {
