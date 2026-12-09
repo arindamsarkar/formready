@@ -322,23 +322,65 @@ export const tools = [
   },
   /* ---------------- IMAGES (B2) ---------------- */
   {
-    slug: 'convert-image', cat: 'image', name: 'Convert image', nameBn: 'ছবির ফরম্যাট বদলান', nameHi: 'तस्वीर का फ़ॉर्मैट बदलें',
-    desc: 'JPG, PNG or WebP, one file or a whole batch.',
-    descBn: 'JPG, PNG বা WebP - একটা বা অনেকগুলো একসাথে।',
-    descHi: 'JPG, PNG या WebP - एक या ढेर सारी एक साथ।',
+    slug: 'convert-image', cat: 'image', name: 'Convert image (JPG, PNG, WebP, GIF, BMP)', nameBn: 'ছবির ফরম্যাট বদলান (JPG, PNG, WebP, GIF, BMP)', nameHi: 'तस्वीर का फ़ॉर्मैट बदलें (JPG, PNG, WebP, GIF, BMP)',
+    desc: 'Change a photo from one format to another, one file or a whole batch.',
+    descBn: 'ছবিকে এক ফরম্যাট থেকে আরেকটায় নিন, একটা বা অনেকগুলো একসাথে।',
+    descHi: 'तस्वीर को एक फ़ॉर्मैट से दूसरे में लें, एक या ढेर सारी एक साथ।',
     accept: 'image/*', multiple: true,
+    warn: 'GIF and BMP are old formats: GIF keeps only 256 colours, so photos look flat, and BMP files are very large. Use WebP or PNG unless a form asks for the old one. An AVIF file can be opened here and saved as any of these; writing a new AVIF is not something browsers can do yet, so it is not offered.',
     fields: [
-      { name: 'format', label: 'Convert to', type: 'select', value: 'image/webp', options: FORMATS },
-      { name: 'quality', label: 'Quality', type: 'select', value: '0.9', options: [{ v: '0.95', label: 'Best' }, { v: '0.9', label: 'High' }, { v: '0.75', label: 'Smaller' }] },
-      { name: 'bg', label: 'Background for JPG', type: 'color', value: '#ffffff' },
+      { name: 'format', label: 'Convert to', type: 'select', value: 'image/webp', options: [
+        { v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }, { v: 'image/webp', label: 'WebP' },
+        { v: 'image/gif', label: 'GIF' }, { v: 'image/bmp', label: 'BMP' },
+      ] },
+      { name: 'quality', label: 'Quality', type: 'select', value: '0.9', options: [{ v: '0.95', label: 'Best' }, { v: '0.9', label: 'High' }, { v: '0.75', label: 'Smaller' }, { v: '0.6', label: 'Smallest' }] },
+      { name: 'bg', label: 'Background where the picture is see-through', type: 'color', value: '#ffffff' },
     ],
-    async run({ files, opts }) {
+    async run({ files, opts, log }) {
       const res = [];
       for (const f of files) {
+        log('Converting ' + f.name);
         const img = await E.loadImage(f);
-        const c = E.drawImage(img, { fit: 'stretch', bg: opts.bg });
-        const blob = await E.canvasToBlob(c, opts.format, +opts.quality);
-        res.push(out(E.baseName(f.name) + '.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+        const r = await E.convertImage(img, { format: opts.format, quality: +opts.quality, background: opts.bg });
+        res.push(out(E.baseName(f.name) + '.' + r.ext, r.blob, `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}`));
+      }
+      if (res.length > 1) {
+        const entries = [];
+        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
+        const zip = E.zipFiles(entries);
+        res.push(out('converted.zip', E.toBlob(zip, 'application/zip'), res.length + ' files zipped · ' + E.fmtKB(zip.length)));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'photo-effects', cat: 'image', name: 'Photo effects', nameBn: 'ছবির ইফেক্ট', nameHi: 'तस्वीर के इफ़ेक्ट',
+    desc: 'Eighteen looks in one place: black and white, sepia, poster, duotone, sketch, halftone, emboss, traced edges, grain, vignette and more.',
+    descBn: 'এক জায়গায় আঠারোটি রূপ: সাদা-কালো, সেপিয়া, পোস্টার, ডুওটোন, স্কেচ, হাফটোন, এমবস, ধার, দানা, ভিনিয়েট আরও।',
+    descHi: 'एक जगह अठारह रूप: श्याम-श्वेत, सेपिया, पोस्टर, डुओटोन, स्केच, हाफ़टोन, एम्बॉस, किनारे, दाने, विनेट और भी।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'mode', label: 'Effect', type: 'select', value: 'grayscale', options: [
+        { v: 'grayscale', label: 'Black and white' }, { v: 'sepia', label: 'Old photo (sepia)' }, { v: 'invert', label: 'Negative' },
+        { v: 'threshold', label: 'Pure black and white' }, { v: 'posterize', label: 'Poster colours' }, { v: 'solarize', label: 'Solarise' },
+        { v: 'duotone', label: 'Two colours' }, { v: 'gamma', label: 'Brighten or darken' }, { v: 'hue', label: 'Shift the colours' },
+        { v: 'pixelate', label: 'Pixelate' }, { v: 'vignette', label: 'Dark corners' }, { v: 'grain', label: 'Film grain' },
+        { v: 'halftone', label: 'Newsprint dots' }, { v: 'emboss', label: 'Emboss' }, { v: 'edges', label: 'Trace the edges' },
+        { v: 'sharpen', label: 'Sharpen' }, { v: 'blur', label: 'Blur' }, { v: 'sketch', label: 'Pencil sketch' },
+      ] },
+      { name: 'amount', label: 'Strength', type: 'number', value: 1 },
+      { name: 'dark', label: 'Two colours: dark end', type: 'color', value: '#0b3d2e' },
+      { name: 'light', label: 'Two colours: light end', type: 'color', value: '#f5b942' },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts, log }) {
+      const res = [];
+      for (const f of files) {
+        log('Working on ' + f.name);
+        const img = await E.loadImage(f);
+        const c = E.photoEffect(img, { mode: opts.mode, amount: +opts.amount || 1, dark: opts.dark, light: opts.light });
+        const blob = await E.canvasToBlob(c, opts.format, 0.92);
+        res.push(out(E.baseName(f.name) + '-' + opts.mode + '.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
       }
       return res;
     },

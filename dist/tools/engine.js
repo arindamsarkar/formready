@@ -880,6 +880,292 @@ export async function extractPdfImages(bytes) {
   return out;
 }
 
+/* ---------- B3: image formats and effects ---------- */
+export function bmpEncode(c) {
+  const w = c.width, h = c.height;
+  const data = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const rowSize = (w * 3 + 3) & ~3;
+  const pixelSize = rowSize * h;
+  const buf = new Uint8Array(54 + pixelSize);
+  const dv = new DataView(buf.buffer);
+  buf[0] = 0x42; buf[1] = 0x4d;
+  dv.setUint32(2, buf.length, true);
+  dv.setUint32(10, 54, true);
+  dv.setUint32(14, 40, true);
+  dv.setInt32(18, w, true);
+  dv.setInt32(22, h, true);
+  dv.setUint16(26, 1, true);
+  dv.setUint16(28, 24, true);
+  dv.setUint32(34, pixelSize, true);
+  dv.setInt32(38, 2835, true);
+  dv.setInt32(42, 2835, true);
+  for (let y = 0; y < h; y++) {
+    const src = (h - 1 - y) * w * 4;
+    let off = 54 + y * rowSize;
+    for (let x = 0; x < w; x++) {
+      const i = src + x * 4;
+      buf[off++] = data[i + 2]; buf[off++] = data[i + 1]; buf[off++] = data[i];
+    }
+  }
+  return buf;
+}
+
+function lzwEncode(px, minCodeSize = 8) {
+  const clear = 1 << minCodeSize, end = clear + 1;
+  let codeSize = minCodeSize + 1, next = end + 1;
+  const dict = new Map();
+  const bytes = [];
+  let cur = 0, bits = 0;
+  const emit = (code) => {
+    cur |= code << bits; bits += codeSize;
+    while (bits >= 8) { bytes.push(cur & 0xff); cur >>= 8; bits -= 8; }
+  };
+  emit(clear);
+  let prefix = px[0];
+  for (let i = 1; i < px.length; i++) {
+    const k = px[i], key = (prefix << 8) | k;
+    const hit = dict.get(key);
+    if (hit !== undefined) { prefix = hit; continue; }
+    emit(prefix);
+    if (next < 4096) {
+      dict.set(key, next++);
+      if (next === (1 << codeSize) && codeSize < 12) codeSize++;
+    } else {
+      emit(clear); dict.clear(); codeSize = minCodeSize + 1; next = end + 1;
+    }
+    prefix = k;
+  }
+  emit(prefix); emit(end);
+  if (bits > 0) bytes.push(cur & 0xff);
+  return bytes;
+}
+
+export function gifEncode(c) {
+  const w = c.width, h = c.height;
+  const data = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const px = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) px[i] = ((data[i * 4] >> 5) << 5) | ((data[i * 4 + 1] >> 5) << 2) | (data[i * 4 + 2] >> 6);
+  const out = [];
+  for (const ch of 'GIF89a') out.push(ch.charCodeAt(0));
+  const u16 = (v) => { out.push(v & 0xff, (v >> 8) & 0xff); };
+  u16(w); u16(h);
+  out.push(0xf7, 0, 0);
+  for (let i = 0; i < 256; i++) {
+    out.push(Math.round(((i >> 5) & 7) * 255 / 7), Math.round(((i >> 2) & 7) * 255 / 7), Math.round((i & 3) * 255 / 3));
+  }
+  out.push(0x2c); u16(0); u16(0); u16(w); u16(h); out.push(0);
+  out.push(8);
+  const body = lzwEncode(px, 8);
+  for (let i = 0; i < body.length; i += 255) {
+    const chunk = body.slice(i, i + 255);
+    out.push(chunk.length);
+    for (const b of chunk) out.push(b);
+  }
+  out.push(0, 0x3b);
+  return new Uint8Array(out);
+}
+
+export async function convertImage(img, { format = 'image/png', quality = 0.92, background = '#ffffff' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h);
+  const ctx = c.getContext('2d');
+  const keepsAlpha = format === 'image/png' || format === 'image/webp' || format === 'image/avif';
+  if (!keepsAlpha) { ctx.fillStyle = background; ctx.fillRect(0, 0, w, h); }
+  ctx.drawImage(img, 0, 0);
+  if (format === 'image/bmp') return { blob: new Blob([bmpEncode(c)], { type: 'image/bmp' }), width: w, height: h, ext: 'bmp' };
+  if (format === 'image/gif') return { blob: new Blob([gifEncode(c)], { type: 'image/gif' }), width: w, height: h, ext: 'gif' };
+  const blob = await canvasToBlob(c, format, quality);
+  if (!blob || blob.type !== format) {
+    throw new Error('This browser cannot write ' + format.split('/')[1].toUpperCase() + '. Try JPG, PNG or WebP.');
+  }
+  return { blob, width: w, height: h, ext: format === 'image/jpeg' ? 'jpg' : format.split('/')[1] };
+}
+
+function convolve(src, kernel, divisor = 1, offset = 0) {
+  const w = src.width, h = src.height;
+  const sctx = src.getContext('2d');
+  const s = sctx.getImageData(0, 0, w, h);
+  const out = sctx.createImageData(w, h);
+  const k = kernel, side = Math.sqrt(k.length) | 0, half = (side - 1) / 2;
+  const sd = s.data, od = out.data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let ky = 0; ky < side; ky++) {
+        for (let kx = 0; kx < side; kx++) {
+          const px = Math.min(w - 1, Math.max(0, x + kx - half));
+          const py = Math.min(h - 1, Math.max(0, y + ky - half));
+          const i = (py * w + px) * 4, kv = k[ky * side + kx];
+          r += sd[i] * kv; g += sd[i + 1] * kv; b += sd[i + 2] * kv;
+        }
+      }
+      const o = (y * w + x) * 4;
+      od[o] = Math.max(0, Math.min(255, r / divisor + offset));
+      od[o + 1] = Math.max(0, Math.min(255, g / divisor + offset));
+      od[o + 2] = Math.max(0, Math.min(255, b / divisor + offset));
+      od[o + 3] = 255;
+    }
+  }
+  const outCanvas = canvas(w, h);
+  outCanvas.getContext('2d').putImageData(out, 0, 0);
+  return outCanvas;
+}
+
+function boxBlur(src, radius) {
+  let cur = src;
+  for (let i = 0; i < 2; i++) cur = convolve(cur, Array(9).fill(1), 9);
+  if (radius > 1) { const again = boxBlur(cur, radius - 1); return again; }
+  return cur;
+}
+
+export const EFFECTS = ['grayscale', 'sepia', 'invert', 'threshold', 'posterize', 'solarize', 'duotone', 'gamma', 'hue', 'pixelate', 'vignette', 'grain', 'halftone', 'emboss', 'edges', 'sharpen', 'blur', 'sketch'];
+
+export function photoEffect(img, { mode = 'grayscale', amount = 1, dark = '#0b3d2e', light = '#f5b942' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const base = canvas(w, h, '#ffffff');
+  base.getContext('2d').drawImage(img, 0, 0);
+  if (mode === 'blur') return boxBlur(base, Math.max(1, Math.round(amount)));
+  if (mode === 'pixelate') {
+    const block = Math.max(2, Math.round(amount));
+    const small = canvas(Math.max(1, Math.round(w / block)), Math.max(1, Math.round(h / block)));
+    const sctx = small.getContext('2d');
+    sctx.imageSmoothingEnabled = true;
+    sctx.drawImage(base, 0, 0, small.width, small.height);
+    const out = canvas(w, h);
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(small, 0, 0, w, h);
+    return out;
+  }
+  if (mode === 'sketch') {
+    const gray = photoEffect(base, { mode: 'grayscale' });
+    const inv = canvas(w, h, '#ffffff');
+    const ictx = inv.getContext('2d');
+    ictx.drawImage(gray, 0, 0);
+    const id = ictx.getImageData(0, 0, w, h);
+    for (let i = 0; i < id.data.length; i += 4) { id.data[i] = 255 - id.data[i]; id.data[i + 1] = 255 - id.data[i + 1]; id.data[i + 2] = 255 - id.data[i + 2]; }
+    ictx.putImageData(id, 0, 0);
+    const blurred = boxBlur(inv, 2);
+    const out = canvas(w, h);
+    const octx = out.getContext('2d');
+    octx.drawImage(gray, 0, 0);
+    const g = octx.getImageData(0, 0, w, h), bd = blurred.getContext('2d').getImageData(0, 0, w, h);
+    for (let i = 0; i < g.data.length; i += 4) {
+      for (let k = 0; k < 3; k++) {
+        const a = g.data[i + k], b = bd.data[i + k];
+        g.data[i + k] = Math.min(255, b === 255 ? 255 : (a * 255) / (255 - b));
+      }
+    }
+    octx.putImageData(g, 0, 0);
+    return out;
+  }
+  if (mode === 'vignette') {
+    const out = canvas(w, h);
+    const octx = out.getContext('2d');
+    octx.drawImage(base, 0, 0);
+    const g = octx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,' + Math.min(0.9, 0.25 + amount * 0.2) + ')');
+    octx.fillStyle = g;
+    octx.fillRect(0, 0, w, h);
+    return out;
+  }
+  if (mode === 'halftone') {
+    const out = canvas(w, h, '#ffffff');
+    const octx = out.getContext('2d');
+    const gray = photoEffect(base, { mode: 'grayscale' });
+    const gd = gray.getContext('2d').getImageData(0, 0, w, h).data;
+    const step = Math.max(4, Math.round(amount) * 3);
+    octx.fillStyle = '#ffffff'; octx.fillRect(0, 0, w, h);
+    octx.fillStyle = '#111111';
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        const i = ((y + (step >> 1)) * w + (x + (step >> 1))) * 4;
+        const v = gd[i] / 255;
+        const r = (1 - v) * step * 0.7;
+        if (r > 0.4) { octx.beginPath(); octx.arc(x + step / 2, y + step / 2, r, 0, Math.PI * 2); octx.fill(); }
+      }
+    }
+    return out;
+  }
+  if (mode === 'emboss') return convolve(base, [-2, -1, 0, -1, 1, 1, 0, 1, 2], 1, 0);
+  if (mode === 'edges') {
+    const gray = photoEffect(base, { mode: 'grayscale' });
+    const c = convolve(gray, [-1, -1, -1, -1, 8, -1, -1, -1, -1], 1, 0);
+    return c;
+  }
+  if (mode === 'sharpen') {
+    const k = [0, -1, 0, -1, 5, -1, 0, -1, 0];
+    const s = convolve(base, k, 1, 0);
+    if (amount >= 1) return s;
+    const out = canvas(w, h);
+    const octx = out.getContext('2d');
+    octx.drawImage(base, 0, 0);
+    octx.globalAlpha = amount;
+    octx.drawImage(s, 0, 0);
+    return out;
+  }
+  const ctx = base.getContext('2d');
+  const im = ctx.getImageData(0, 0, w, h);
+  const d = im.data;
+  const a = Math.max(0, Math.min(1, amount));
+  const dk = hexToRgb(dark), lt = hexToRgb(light);
+  const levels = Math.max(2, Math.round(2 + amount * 4));
+  const gamma = Math.max(0.2, amount);
+  const hueDeg = Math.round(amount) % 360;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i], g = d[i + 1], b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (mode === 'grayscale') { r = g = b = lum; }
+    else if (mode === 'sepia') {
+      const nr = Math.min(255, 0.393 * r + 0.769 * g + 0.189 * b);
+      const ng = Math.min(255, 0.349 * r + 0.686 * g + 0.168 * b);
+      const nb = Math.min(255, 0.272 * r + 0.534 * g + 0.131 * b);
+      r = nr; g = ng; b = nb;
+    } else if (mode === 'invert') { r = 255 - r; g = 255 - g; b = 255 - b; }
+    else if (mode === 'threshold') { const v = lum >= 128 ? 255 : 0; r = g = b = v; }
+    else if (mode === 'posterize') {
+      const q = (v2) => Math.round(Math.round((v2 / 255) * (levels - 1)) * 255 / (levels - 1));
+      r = q(r); g = q(g); b = q(b);
+    } else if (mode === 'solarize') {
+      const s = (v2) => (v2 > 128 ? 255 - v2 : v2);
+      r = s(r); g = s(g); b = s(b);
+    } else if (mode === 'duotone') {
+      const t = lum / 255;
+      r = dk.r + (lt.r - dk.r) * t; g = dk.g + (lt.g - dk.g) * t; b = dk.b + (lt.b - dk.b) * t;
+    } else if (mode === 'gamma') {
+      const f = (v2) => 255 * Math.pow(v2 / 255, 1 / gamma);
+      r = f(r); g = f(g); b = f(b);
+    } else if (mode === 'hue') {
+      const hsl = rgbToHsl({ r, g, b });
+      const shifted = { h: (hsl.h + hueDeg / 360) % 1, s: hsl.s, l: hsl.l };
+      const rgb = hslToRgb(shifted);
+      r = rgb.r; g = rgb.g; b = rgb.b;
+    }
+    d[i] = r; d[i + 1] = g; d[i + 2] = b;
+  }
+  if (mode === 'grain') {
+    const amt = 10 + a * 40;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * amt * 2;
+      d[i] = Math.max(0, Math.min(255, d[i] + n));
+      d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+      d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+  return base;
+}
+
+function hslToRgb({ h, s, l }) {
+  const f = (n) => {
+    const k = (n + h * 12) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return { r: f(0), g: f(8), b: f(4) };
+}
+
 /* ---------- synthetic sample files (for "try a sample") ---------- */
 export async function syntheticFile(kind) {
   if (kind === 'pdf') {
@@ -1049,9 +1335,20 @@ export function passwordGen({ length = 16, symbols = true, digits = true, upper 
   if (symbols) pool += '!@#$%^&*-_=+?';
   const n = Math.min(128, Math.max(6, +length || 16));
   const bytes = crypto.getRandomValues(new Uint8Array(n));
-  let out = '';
-  for (let i = 0; i < n; i++) out += pool[bytes[i] % pool.length];
-  return out;
+  const chars = [];
+  for (let i = 0; i < n; i++) chars.push(pool[bytes[i] % pool.length]);
+  const classes = ['abcdefghijkmnopqrstuvwxyz' + (avoidAmbiguous ? '' : 'l')];
+  if (upper) classes.push('ABCDEFGHJKLMNPQRSTUVWXYZ' + (avoidAmbiguous ? '' : 'IO'));
+  if (digits) classes.push('23456789' + (avoidAmbiguous ? '' : '01'));
+  if (symbols) classes.push('!@#$%^&*-_=+?');
+  for (let pass = 0; pass < 2; pass++) {
+    const extra = crypto.getRandomValues(new Uint8Array(classes.length * 2));
+    classes.forEach((cls, ci) => {
+      if (chars.some((ch) => cls.includes(ch))) return;
+      chars[extra[ci * 2] % chars.length] = cls[extra[ci * 2 + 1] % cls.length];
+    });
+  }
+  return chars.join('');
 }
 
 export function hexToRgb(hex) {

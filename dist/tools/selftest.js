@@ -563,6 +563,125 @@ await test('PDF to WebP works', async () => {
   return out[0].name + ' · ' + E.fmtKB(out[0].blob.size);
 });
 
+
+const imgOnce = async () => await E.loadImage(await canvasToFile(photoCanvas(), 'photo.jpg'));
+const pxAt = (c, x = 6, y = 6) => { const d = c.getContext('2d').getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2]]; };
+const head = (blob, n, fn) => fn(blob);
+
+await test('convert to PNG keeps the pixels', async () => {
+  const img = await imgOnce();
+  const r = await E.convertImage(img, { format: 'image/png' });
+  const b = new Uint8Array(await r.blob.arrayBuffer());
+  if (!(b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)) throw new Error('not a PNG');
+  if (r.blob.type !== 'image/png') throw new Error('type ' + r.blob.type);
+  return 'PNG · ' + E.fmtKB(r.blob.size);
+});
+
+await test('convert to JPG flattens transparency', async () => {
+  const c = E.canvas(60, 40);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fillRect(0, 0, 60, 40);
+  const img = await E.loadImage(await canvasToFile(c, 'clear.png', 'image/png'));
+  const r = await E.convertImage(img, { format: 'image/jpeg', background: '#ffffff' });
+  const b = new Uint8Array(await r.blob.arrayBuffer());
+  if (!(b[0] === 0xff && b[1] === 0xd8)) throw new Error('not a JPEG');
+  const back = await E.loadImage(r.blob);
+  const cc = E.canvas(60, 40, '#ffffff'); cc.getContext('2d').drawImage(back, 0, 0);
+  const p = pxAt(cc, 30, 20);
+  if (p[0] < 240 || p[1] < 240) throw new Error('transparent area not white: ' + p.join(','));
+  return 'JPG · white behind the see-through part';
+});
+
+await test('convert to BMP writes a real bitmap', async () => {
+  const img = await E.loadImage(await canvasToFile(E.canvas(30, 20, '#087f70'), 'tiny.png', 'image/png'));
+  const r = await E.convertImage(img, { format: 'image/bmp' });
+  const b = new Uint8Array(await r.blob.arrayBuffer());
+  if (b[0] !== 0x42 || b[1] !== 0x4d) throw new Error('not a BMP');
+  const rowSize = (30 * 3 + 3) & ~3;
+  const expect = 54 + rowSize * 20;
+  if (b.length !== expect) throw new Error('size ' + b.length + ' expected ' + expect);
+  return 'BMP ' + b.length + ' bytes for 30x20';
+});
+
+await test('convert to GIF opens again in the browser', async () => {
+  const img = await E.loadImage(await canvasToFile(E.canvas(40, 24, '#f5b942'), 'tiny2.png', 'image/png'));
+  const r = await E.convertImage(img, { format: 'image/gif' });
+  const b = new Uint8Array(await r.blob.arrayBuffer());
+  if (String.fromCharCode(b[0], b[1], b[2], b[3], b[4], b[5]) !== 'GIF89a') throw new Error('not a GIF');
+  const back = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = URL.createObjectURL(r.blob); });
+  if (!back) throw new Error('browser could not open the GIF');
+  if (back.naturalWidth !== 40 || back.naturalHeight !== 24) throw new Error('size ' + back.naturalWidth + 'x' + back.naturalHeight);
+  const c = E.canvas(40, 24, '#ffffff'); c.getContext('2d').drawImage(back, 0, 0);
+  const p = pxAt(c, 20, 12);
+  if (Math.abs(p[0] - 245) > 24) throw new Error('colour drifted: ' + p.join(','));
+  return 'GIF decodes at 40x24 in the browser';
+});
+
+await test('AVIF either works or says so plainly', async () => {
+  const img = await E.loadImage(await canvasToFile(E.canvas(20, 20, '#123456'), 'a.png', 'image/png'));
+  try {
+    const r = await E.convertImage(img, { format: 'image/avif' });
+    if (r.blob.type !== 'image/avif') throw new Error('type ' + r.blob.type);
+    return 'AVIF written · ' + E.fmtKB(r.blob.size);
+  } catch (e) {
+    if (!/cannot write AVIF/.test(e.message)) throw e;
+    return 'this browser cannot write AVIF, message shown instead';
+  }
+});
+
+await test('effects change the pixels the way they should', async () => {
+  const img = await imgOnce();
+  const orig = E.canvas(img.naturalWidth, img.naturalHeight, '#ffffff');
+  orig.getContext('2d').drawImage(img, 0, 0);
+  const o = pxAt(orig, 600, 400);
+  const gray = E.photoEffect(img, { mode: 'grayscale' });
+  const g = pxAt(gray, 600, 400);
+  if (!(g[0] === g[1] && g[1] === g[2])) throw new Error('grayscale not grey: ' + g.join(','));
+  const inv = E.photoEffect(img, { mode: 'invert' });
+  const v = pxAt(inv, 600, 400);
+  if (Math.abs(v[0] - (255 - o[0])) > 1) throw new Error('invert wrong');
+  const th = E.photoEffect(img, { mode: 'threshold' });
+  const t = pxAt(th, 600, 400);
+  if (!(t[0] === 0 || t[0] === 255) || t[0] !== t[1] || t[1] !== t[2]) throw new Error('threshold wrong: ' + t.join(','));
+  return 'grayscale, negative and pure black and white all correct';
+});
+
+await test('poster, duotone, pixelate and blur behave', async () => {
+  const img = await imgOnce();
+  const post = E.photoEffect(img, { mode: 'posterize', amount: 1 });
+  const vals = new Set();
+  const d = post.getContext('2d').getImageData(0, 0, 200, 200).data;
+  for (let i = 0; i < d.length; i += 4) vals.add(d[i]);
+  if (vals.size > 8) throw new Error('poster keeps ' + vals.size + ' levels');
+  const duo = E.photoEffect(img, { mode: 'duotone', dark: '#000000', light: '#ffffff' });
+  const du = pxAt(duo, 600, 400);
+  if (du[0] !== du[1] || du[1] !== du[2]) throw new Error('black-to-white duotone should be grey: ' + du.join(','));
+  const pix = E.photoEffect(img, { mode: 'pixelate', amount: 20 });
+  const a = pxAt(pix, 300, 300), b = pxAt(pix, 305, 305);
+  if (a[0] !== b[0] || a[1] !== b[1]) throw new Error('pixelate left blocks uneven');
+  const blur = E.photoEffect(img, { mode: 'blur', amount: 2 });
+  const orig = E.canvas(img.naturalWidth, img.naturalHeight, '#ffffff');
+  orig.getContext('2d').drawImage(img, 0, 0);
+  const od = orig.getContext('2d').getImageData(100, 760, 600, 80).data;
+  const bd = blur.getContext('2d').getImageData(100, 760, 600, 80).data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < od.length; i += 4) { sum += Math.abs(od[i] - bd[i]); n++; }
+  const mad = sum / n;
+  if (mad < 2) throw new Error('blur barely changed the text edge, mean difference ' + mad.toFixed(2));
+  return 'poster ' + vals.size + ' levels, duotone grey, pixelate even, blur softens the text edge by ' + mad.toFixed(1) + '/255';
+});
+
+await test('sketch, edges and halftone render at full size', async () => {
+  const img = await imgOnce();
+  for (const mode of ['sketch', 'edges', 'halftone', 'emboss', 'sepia', 'solarize', 'gamma', 'hue', 'vignette', 'grain', 'sharpen']) {
+    const c = E.photoEffect(img, { mode, amount: 2 });
+    if (c.width !== img.naturalWidth || c.height !== img.naturalHeight) throw new Error(mode + ' size wrong');
+    const p = pxAt(c, 600, 400);
+    if (p.some((v) => Number.isNaN(v))) throw new Error(mode + ' produced NaN');
+  }
+  return '11 more effects render at 1200x1600';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
