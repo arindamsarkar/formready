@@ -929,7 +929,7 @@ function lzwEncode(px, minCodeSize = 8) {
     emit(prefix);
     if (next < 4096) {
       dict.set(key, next++);
-      if (next === (1 << codeSize) && codeSize < 12) codeSize++;
+      if (next === (1 << codeSize) + 1 && codeSize < 12) codeSize++;
     } else {
       emit(clear); dict.clear(); codeSize = minCodeSize + 1; next = end + 1;
     }
@@ -5452,4 +5452,157 @@ export function soundGen(mode, o = {}) {
   if (mode === 'noise') return soundNoise(o);
   if (mode === 'metronome') return soundMetronome(o);
   return soundTone(o);
+}
+
+/* ---------- animated GIF, GIF frames, media details (B21) ---------- */
+export function gifAnimEncode(canvases, { delayMs = 200, loop = true } = {}) {
+  const list = (canvases || []).filter(Boolean);
+  if (!list.length) throw new Error('Add at least one picture.');
+  const w = list[0].width, h = list[0].height;
+  if (!(w > 0 && h > 0)) throw new Error('The picture size is missing.');
+  if (w > 2000 || h > 2000) throw new Error('Keep each side under 2000 pixels for a GIF.');
+  const delay = Math.max(2, Math.round((Number(delayMs) || 200) / 10));
+  const out = [];
+  for (const ch of 'GIF89a') out.push(ch.charCodeAt(0));
+  const u16 = (v) => { out.push(v & 0xff, (v >> 8) & 0xff); };
+  u16(w); u16(h);
+  out.push(0xf7, 0, 0);
+  for (let i = 0; i < 256; i++) {
+    out.push(Math.round(((i >> 5) & 7) * 255 / 7), Math.round(((i >> 2) & 7) * 255 / 7), Math.round((i & 3) * 255 / 3));
+  }
+  if (loop) {
+    out.push(0x21, 0xff, 0x0b);
+    for (const ch of 'NETSCAPE2.0') out.push(ch.charCodeAt(0));
+    out.push(0x03, 0x01, 0x00, 0x00, 0x00);
+  }
+  for (const c of list) {
+    const data = c.getContext('2d').getImageData(0, 0, w, h).data;
+    const px = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) px[i] = ((data[i * 4] >> 5) << 5) | ((data[i * 4 + 1] >> 5) << 2) | (data[i * 4 + 2] >> 6);
+    out.push(0x21, 0xf9, 0x04, 0x04);
+    u16(delay);
+    out.push(0x00, 0x00);
+    out.push(0x2c); u16(0); u16(0); u16(w); u16(h); out.push(0);
+    out.push(8);
+    const body = lzwEncode(px, 8);
+    for (let i = 0; i < body.length; i += 255) {
+      const chunk = body.slice(i, i + 255);
+      out.push(chunk.length);
+      for (const b of chunk) out.push(b);
+    }
+    out.push(0);
+  }
+  out.push(0x3b);
+  return new Uint8Array(out);
+}
+export async function gifFrames(file, { limit = 60 } = {}) {
+  if (typeof ImageDecoder === 'undefined') throw new Error('This browser cannot read GIF frames. Chrome, Edge or Safari 16 and newer can.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const decoder = new ImageDecoder({ data: bytes, type: 'image/gif' });
+  await decoder.tracks.ready;
+  const track = decoder.tracks.selectedTrack;
+  const declared = track.frameCount || 1;
+  const count = Math.min(Number(limit) || 60, declared);
+  const frames = [];
+  let width = 0, height = 0, total = 0;
+  for (let i = 0; i < count; i++) {
+    const { image } = await decoder.decode({ frameIndex: i });
+    width = image.displayWidth || width;
+    height = image.displayHeight || height;
+    const c = canvas(width, height, '#ffffff');
+    c.getContext('2d').drawImage(image, 0, 0);
+    frames.push({ blob: await canvasToBlob(c, 'image/png'), index: i, ms: image.duration ? Math.round(image.duration / 1000) : 0 });
+    total += image.duration ? image.duration / 1000 : 0;
+    image.close?.();
+  }
+  decoder.close?.();
+  return { frames, width, height, count, totalMs: Math.round(total), declared };
+}
+export function audioStats(buffer) {
+  const ch = buffer.numberOfChannels, sr = buffer.sampleRate, len = buffer.length;
+  let peak = 0, sum = 0, n = 0;
+  for (let c = 0; c < ch; c++) {
+    const d = buffer.getChannelData(c);
+    for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > peak) peak = v; sum += d[i] * d[i]; n++; }
+  }
+  const rms = n ? Math.sqrt(sum / n) : 0;
+  const db = (v) => (v > 0 ? Math.round(20 * Math.log10(v) * 10) / 10 : null);
+  return { seconds: len / sr, sampleRate: sr, channels: ch, peak, peakDb: db(peak), rms, rmsDb: db(rms), silent: peak === 0 };
+}
+const b21fft = (re, im) => {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { const t = re[i]; re[i] = re[j]; re[j] = t; const u = im[i]; im[i] = im[j]; im[j] = u; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const ur = re[i + k], ui = im[i + k];
+        const vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+        const vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi;
+        re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+        const ncr = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr; cr = ncr;
+      }
+    }
+  }
+};
+export function spectrogram(buffer, { width = 900, height = 280, color = '#0f766e', bg = '#0b1f24' } = {}) {
+  const sr = buffer.sampleRate;
+  const data = buffer.getChannelData(0);
+  const N = 1024;
+  const cols = Math.max(1, Math.min(1200, Math.round(width)));
+  const c = canvas(cols, height, bg), ctx = c.getContext('2d');
+  const hop = Math.max(1, Math.floor(Math.max(1, data.length - N) / cols));
+  const re = new Float32Array(N), im = new Float32Array(N);
+  for (let x = 0; x < cols; x++) {
+    const start = Math.min(Math.max(0, data.length - N), x * hop);
+    for (let i = 0; i < N; i++) {
+      const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1));
+      re[i] = (data[start + i] || 0) * w; im[i] = 0;
+    }
+    b21fft(re, im);
+    for (let y = 0; y < height; y++) {
+      const frac = 1 - y / height;
+      const bin = Math.min(N / 2 - 1, Math.max(0, Math.round(Math.pow(frac, 2) * (N / 2 - 1))));
+      const mag = Math.sqrt(re[bin] * re[bin] + im[bin] * im[bin]) / (N / 4);
+      if (mag <= 0) continue;
+      const level = Math.max(0, Math.min(1, 1 + Math.log10(mag) / 2.2));
+      if (level < 0.02) continue;
+      ctx.globalAlpha = level;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+
+export function videoInfo(file, { at = 0.2 } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'auto'; v.muted = true; v.playsInline = true; v.src = url;
+    const done = (fn, arg) => { URL.revokeObjectURL(url); fn(arg); };
+    v.onerror = () => done(reject, new Error('This browser cannot play this video, so its details cannot be read.'));
+    v.onloadedmetadata = () => {
+      const info = { width: v.videoWidth, height: v.videoHeight, seconds: v.duration, poster: null };
+      const grab = () => {
+        try {
+          const c = canvas(info.width, info.height, '#000000');
+          c.getContext('2d').drawImage(v, 0, 0, info.width, info.height);
+          canvasToBlob(c, 'image/png').then((blob) => { info.poster = blob; done(resolve, info); }, () => done(resolve, info));
+        } catch (e) { done(resolve, info); }
+      };
+      v.onseeked = grab;
+      try { v.currentTime = Math.min(Math.max(0, at), Math.max(0, (v.duration || 0) - 0.05)); } catch (e) { grab(); }
+    };
+  });
 }

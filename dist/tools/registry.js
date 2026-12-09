@@ -2973,6 +2973,105 @@ export const tools = [
       return [out(name, E.toBlob(wav, 'audio/wav'), note + audio.duration.toFixed(2) + 's · ' + E.fmtKB(wav.length))];
     },
   },
+  {
+    slug: 'gif-studio', cat: 'media', name: 'GIF studio', nameBn: 'GIF স্টুডিও', nameHi: 'GIF स्टूडियो',
+    desc: 'Turn several pictures into an animated GIF with the speed and width you choose, pull the frames back out of a GIF as PNG files, or just read what a GIF is made of.',
+    descBn: 'কয়েকটা ছবি থেকে নিজের গতি আর মাপে অ্যানিমেটেড GIF বানান, GIF থেকে ফ্রেম PNG করে নিন, বা GIF-এর ভেতরের খবর দেখুন।',
+    descHi: 'कई तस्वीरों से अपनी गति और चौड़ाई में एनिमेटेड GIF बनाएँ, GIF से फ़्रेम PNG में निकालें, या GIF के अंदर की जानकारी देखें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', wide: true, value: 'make', options: [
+        { v: 'make', label: 'Pictures into an animated GIF' },
+        { v: 'frames', label: 'A GIF back into PNG frames' },
+        { v: 'info', label: 'What is inside a GIF' },
+      ] },
+      { name: 'delay', label: 'Each frame shows for (milliseconds)', type: 'number', value: 200, showFor: ['make'] },
+      { name: 'width', label: 'Width in pixels (0 keeps the size)', type: 'number', value: 480, showFor: ['make'] },
+      { name: 'loop', label: 'Play it over and over', type: 'check', value: true, showFor: ['make'] },
+    ],
+    async run({ files, opts }) {
+      const mode = opts.mode || 'make';
+      if (mode === 'make') {
+        if (!files || !files.length) throw new Error('Add the pictures in the order you want them to play.');
+        const w = Math.round(Number(opts.width) || 0);
+        const canvases = [];
+        let outW = 0, outH = 0;
+        for (const f of files) {
+          const img = await E.loadImage(f);
+          const scale = w > 0 ? w / (img.naturalWidth || img.width) : 1;
+          const cw = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+          const chh = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+          if (!outW) { outW = cw; outH = chh; }
+          const c = E.canvas(outW, outH, '#ffffff');
+          c.getContext('2d').drawImage(img, 0, 0, outW, outH);
+          canvases.push(c);
+        }
+        const bytes = E.gifAnimEncode(canvases, { delayMs: +opts.delay || 200, loop: opts.loop !== false });
+        return [out('animation.gif', E.toBlob(bytes, 'image/gif'), canvases.length + ' frames · ' + outW + '×' + outH + ' · ' + (+opts.delay || 200) + 'ms each · ' + E.fmtKB(bytes.length))];
+      }
+      if (!files || !files.length) throw new Error('Add a GIF first.');
+      const r = await E.gifFrames(files[0], { limit: mode === 'info' ? 400 : 200 });
+      if (mode === 'info') {
+        const per = r.count ? Math.round(r.totalMs / r.count) : 0;
+        const body = 'File: ' + files[0].name + '\nSize: ' + r.width + ' by ' + r.height + ' pixels\nFrames: ' + r.declared + '\nShown for: ' + per + ' ms each, ' + (r.totalMs / 1000).toFixed(2) + ' seconds in all\nLoops: ' + (r.declared > 1 ? 'plays as an animation' : 'a still picture') + '\n';
+        return [out('gif-details.txt', E.toBlob(new TextEncoder().encode(body), 'text/plain'), r.declared + ' frames · ' + r.width + '×' + r.height + ' · ' + per + 'ms each')];
+      }
+      const entries = [];
+      for (const fr of r.frames) entries.push({ name: 'frame-' + String(fr.index + 1).padStart(3, '0') + '.png', bytes: await E.toBytes(fr.blob) });
+      const zip = E.zipFiles(entries);
+      const res = [out('gif-frames.zip', E.toBlob(zip, 'application/zip'), r.count + ' PNG frames · ' + r.width + '×' + r.height + ' · ' + E.fmtKB(zip.length))];
+      res.push(out('frame-001.png', r.frames[0].blob, 'first frame · ' + E.fmtKB(r.frames[0].blob.size)));
+      return res;
+    },
+  },
+  {
+    slug: 'media-info', cat: 'media', name: 'What is inside a sound or video', nameBn: 'শব্দ বা ভিডিওর ভেতরের খবর', nameHi: 'आवाज़ या वीडियो के अंदर की जानकारी',
+    desc: 'Length, sample rate, channels and loudness for a sound with a picture of its frequencies, or size, length and a poster frame for a video.',
+    descBn: 'শব্দের দৈর্ঘ্য, স্যাম্পল রেট, চ্যানেল আর জোরালো ভাব, সঙ্গে ফ্রিকোয়েন্সির ছবি; ভিডিওর মাপ, দৈর্ঘ্য আর একটা পোস্টার ছবি।',
+    descHi: 'आवाज़ की लंबाई, सैंपल रेट, चैनल और तेज़ी, साथ में आवृत्तियों की तस्वीर; वीडियो का माप, लंबाई और एक पोस्टर फ़्रेम।',
+    accept: 'audio/*,video/*', multiple: false,
+    fields: [
+      { name: 'mode', label: 'What to look at', type: 'select', wide: true, value: 'audio', options: [
+        { v: 'audio', label: 'A sound file' },
+        { v: 'video', label: 'A video file' },
+      ] },
+    ],
+    warn: 'A video is only read if this browser can play it (MP4/H.264, WebM). The frame rate is not readable in the browser, so it is left out rather than guessed.',
+    async run({ files, opts }) {
+      const f = files && files[0];
+      if (!f) throw new Error('Add a file first.');
+      const mode = opts.mode || 'audio';
+      if (mode === 'video') {
+        const v = await E.videoInfo(f);
+        const lines = ['File: ' + f.name, 'Size: ' + v.width + ' by ' + v.height + ' pixels', 'Length: ' + v.seconds.toFixed(2) + ' seconds', 'File size: ' + E.fmtKB(f.size)];
+        let audio = null;
+        try { audio = E.audioStats(await E.decodeAudioFile(f)); } catch (e) { audio = null; }
+        if (audio) lines.push('Sound: ' + audio.channels + ' channel(s) at ' + audio.sampleRate + ' Hz, peak ' + Math.round(audio.peak * 100) + '%');
+        else lines.push('Sound: none that this browser can decode, or no sound track.');
+        const res = [out('video-details.txt', E.toBlob(new TextEncoder().encode(lines.join('\n') + '\n'), 'text/plain'), v.width + '×' + v.height + ' · ' + v.seconds.toFixed(1) + 's')];
+        if (v.poster) res.push(out('poster.png', v.poster, 'one frame from the video · ' + E.fmtKB(v.poster.size)));
+        return res;
+      }
+      const audio = await E.decodeAudioFile(f);
+      const st = E.audioStats(audio);
+      const spec = E.spectrogram(audio, { width: 900, height: 280 });
+      const png = await E.canvasToBlob(spec, 'image/png');
+      const lines = [
+        'File: ' + f.name,
+        'Length: ' + st.seconds.toFixed(2) + ' seconds',
+        'Sample rate: ' + st.sampleRate + ' Hz',
+        'Channels: ' + st.channels + (st.channels === 1 ? ' (mono)' : st.channels === 2 ? ' (stereo)' : ''),
+        'Loudest point: ' + Math.round(st.peak * 100) + '%' + (st.peakDb == null ? '' : ' (' + st.peakDb + ' dB)'),
+        'Average level: ' + Math.round(st.rms * 100) + '%' + (st.rmsDb == null ? '' : ' (' + st.rmsDb + ' dB)'),
+        st.silent ? 'This file is silent all the way through.' : (st.peak > 0.99 ? 'This file touches the top, so it may be clipping.' : 'No clipping found.'),
+        'File size: ' + E.fmtKB(f.size),
+      ];
+      return [
+        out('sound-details.txt', E.toBlob(new TextEncoder().encode(lines.join('\n') + '\n'), 'text/plain'), st.seconds.toFixed(2) + 's · ' + st.sampleRate + ' Hz · ' + st.channels + 'ch'),
+        out('frequencies.png', png, 'a picture of the frequencies · ' + E.fmtKB(png.size)),
+      ];
+    },
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;

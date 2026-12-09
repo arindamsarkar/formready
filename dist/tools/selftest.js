@@ -2162,6 +2162,111 @@ await test('a metronome clicks on the beat', async () => {
   return 'four clicks in two seconds with quiet in between';
 });
 
+await test('an animated GIF has the right header, frames and delay', async () => {
+  const mk = (color) => {
+    const c = E.canvas(4, 4, color);
+    c.getContext('2d').fillStyle = '#ffffff';
+    c.getContext('2d').fillRect(0, 0, 2, 2);
+    return c;
+  };
+  const bytes = E.gifAnimEncode([mk('#ff0000'), mk('#00ff00')], { delayMs: 200, loop: true });
+  const head = String.fromCharCode(...bytes.slice(0, 6));
+  if (head !== 'GIF89a') throw new Error('the header is ' + head);
+  const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
+  if (w !== 4 || h !== 4) throw new Error('the size bytes say ' + w + ' by ' + h);
+  let i = 13 + 768, frames = 0, delay = null, loop = false, ended = false;
+  const skipBlocks = () => { while (i < bytes.length && bytes[i] !== 0) i += bytes[i] + 1; i++; };
+  while (i < bytes.length) {
+    const tag = bytes[i];
+    if (tag === 0x3b) { ended = true; break; }
+    if (tag === 0x21) {
+      const label = bytes[i + 1];
+      if (label === 0xff) loop = true;
+      i += 2;
+      if (label === 0xf9) { delay = bytes[i + 2] | (bytes[i + 3] << 8); }
+      skipBlocks();
+    } else if (tag === 0x2c) {
+      frames++;
+      i += 10;
+      i++;
+      skipBlocks();
+    } else throw new Error('unexpected block 0x' + tag.toString(16) + ' at ' + i);
+  }
+  if (!ended) throw new Error('the file has no end marker');
+  if (frames !== 2) throw new Error('it has ' + frames + ' frames');
+  if (delay !== 20) throw new Error('the delay is ' + delay + ' hundredths, wanted 20');
+  if (!loop) throw new Error('the loop block is missing');
+  let threw = false;
+  try { E.gifAnimEncode([]); } catch { threw = true; }
+  if (!threw) throw new Error('an empty frame list was accepted');
+  return 'two frames, 200ms each, loops, and a proper end marker';
+});
+
+await test('a GIF comes back out as PNG frames', async () => {
+  const c1 = E.canvas(8, 6, '#112233'), c2 = E.canvas(8, 6, '#445566');
+  const bytes = E.gifAnimEncode([c1, c2], { delayMs: 120, loop: false });
+  const file = new File([bytes], 'two.gif', { type: 'image/gif' });
+  const r = await E.gifFrames(file, { limit: 10 });
+  if (r.declared !== 2) throw new Error('the reader says ' + r.declared + ' frames');
+  if (r.count !== 2) throw new Error('it read ' + r.count + ' frames');
+  if (r.width !== 8 || r.height !== 6) throw new Error('the size came back ' + r.width + ' by ' + r.height);
+  for (const f of r.frames) {
+    if (!f.blob || f.blob.type !== 'image/png') throw new Error('a frame is not a PNG');
+  }
+  if (r.totalMs < 200 || r.totalMs > 400) throw new Error('the total time reads ' + r.totalMs + 'ms');
+  return 'both frames back as PNGs at the right size';
+});
+
+await test('sound details come out of the samples', async () => {
+  const sr = 44100, len = sr;
+  const b = new AudioBuffer({ length: len, numberOfChannels: 2, sampleRate: sr });
+  b.getChannelData(0).fill(0.5);
+  b.getChannelData(1).fill(-0.5);
+  const st = E.audioStats(b);
+  if (Math.abs(st.seconds - 1) > 0.001) throw new Error('length ' + st.seconds);
+  if (st.channels !== 2) throw new Error('channels ' + st.channels);
+  if (Math.abs(st.peak - 0.5) > 1e-6) throw new Error('peak ' + st.peak);
+  if (Math.abs(st.rms - 0.5) > 1e-6) throw new Error('average level ' + st.rms);
+  if (Math.abs(st.peakDb + 6.02) > 0.1) throw new Error('half full scale reads ' + st.peakDb + ' dB');
+  if (st.silent) throw new Error('a loud file was called silent');
+  const quiet = E.audioStats(new AudioBuffer({ length: 100, numberOfChannels: 1, sampleRate: sr }));
+  if (!quiet.silent) throw new Error('a silent file was not called silent');
+  return 'one second, two channels, half full scale at -6 dB';
+});
+
+await test('the frequency picture draws the tone where it belongs', async () => {
+  const sr = 44100, len = sr;
+  const b = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: sr });
+  const d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.sin((2 * Math.PI * 1000 * i) / sr) * 0.5;
+  const c = E.spectrogram(b, { width: 200, height: 100, color: '#00ff00', bg: '#000000' });
+  if (c.width !== 200 || c.height !== 100) throw new Error('the picture is ' + c.width + ' by ' + c.height);
+  const px = c.getContext('2d').getImageData(0, 0, 200, 100).data;
+  const rows = new Array(100).fill(0);
+  let lit = 0;
+  for (let y = 0; y < 100; y++) {
+    for (let x = 0; x < 200; x++) {
+      const i = (y * 200 + x) * 4;
+      if (px[i + 1] > 40) { rows[y]++; lit++; }
+    }
+  }
+  if (!lit) throw new Error('nothing was drawn');
+  const brightest = rows.indexOf(Math.max(...rows));
+  const bin = Math.round(1000 / (sr / 1024));
+  const expected = Math.round((1 - Math.sqrt(bin / 511)) * 100);
+  if (Math.abs(brightest - expected) > 8) throw new Error('the 1 kHz tone landed at row ' + brightest + ', expected about ' + expected);
+  const high = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: sr });
+  const hd = high.getChannelData(0);
+  for (let i = 0; i < len; i++) hd[i] = Math.sin((2 * Math.PI * 6000 * i) / sr) * 0.5;
+  const hc = E.spectrogram(high, { width: 200, height: 100, color: '#00ff00', bg: '#000000' });
+  const hp = hc.getContext('2d').getImageData(0, 0, 200, 100).data;
+  const hrows = new Array(100).fill(0);
+  for (let y = 0; y < 100; y++) for (let x = 0; x < 200; x++) { const i = (y * 200 + x) * 4; if (hp[i + 1] > 40) hrows[y]++; }
+  const higher = hrows.indexOf(Math.max(...hrows));
+  if (!(higher < brightest)) throw new Error('6 kHz landed at row ' + higher + ', not above the 1 kHz row ' + brightest);
+  return '1 kHz at row ' + brightest + ' (expected ' + expected + '), 6 kHz higher at row ' + higher;
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
