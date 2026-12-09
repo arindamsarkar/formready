@@ -5339,3 +5339,117 @@ export function audioJoin(buffers) {
   }
   return out;
 }
+
+/* ---------- sound generator (B20) ---------- */
+export const DTMF_FREQS = { '1': [697, 1209], '2': [697, 1336], '3': [697, 1477], '4': [770, 1209], '5': [770, 1336], '6': [770, 1477], '7': [852, 1209], '8': [852, 1336], '9': [852, 1477], '*': [941, 1209], '0': [941, 1336], '#': [941, 1477] };
+const b20wave = (shape, phase) => {
+  const p = phase - Math.floor(phase);
+  if (shape === 'square') return p < 0.5 ? 1 : -1;
+  if (shape === 'triangle') return 4 * Math.abs(p - 0.5) - 1;
+  if (shape === 'sawtooth') return 2 * p - 1;
+  return Math.sin(2 * Math.PI * p);
+};
+const b20buffer = (samples, sampleRate) => {
+  const out = new AudioBuffer({ length: Math.max(1, samples.length), numberOfChannels: 1, sampleRate });
+  out.copyToChannel(samples.length ? samples : new Float32Array(1), 0);
+  return out;
+};
+const b20ramp = (data, sampleRate) => {
+  const n = Math.min(Math.floor(sampleRate * 0.004), Math.floor(data.length / 2));
+  for (let i = 0; i < n; i++) { const g = i / n; data[i] *= g; data[data.length - 1 - i] *= g; }
+  return data;
+};
+export function soundTone({ freq = 440, seconds = 1, volume = 0.3, shape = 'sine', sampleRate = 44100 } = {}) {
+  const f = Number(freq), secs = Number(seconds), vol = Number(volume);
+  if (!(f > 0) || f > 20000) throw new Error('The frequency has to be between 1 and 20000 Hz.');
+  if (!(secs > 0) || secs > 120) throw new Error('The length has to be between 0 and 120 seconds.');
+  const sr = Number(sampleRate) || 44100;
+  const n = Math.round(sr * secs);
+  const data = new Float32Array(n);
+  for (let i = 0; i < n; i++) data[i] = b20wave(shape, (f * i) / sr) * vol;
+  return b20buffer(b20ramp(data, sr), sr);
+}
+export function soundSweep({ from = 200, to = 2000, seconds = 1, volume = 0.3, sampleRate = 44100 } = {}) {
+  const f0 = Number(from), f1 = Number(to), secs = Number(seconds), vol = Number(volume);
+  if (!(f0 > 0) || !(f1 > 0)) throw new Error('Both frequencies have to be more than zero.');
+  if (!(secs > 0) || secs > 120) throw new Error('The length has to be between 0 and 120 seconds.');
+  const sr = Number(sampleRate) || 44100;
+  const n = Math.round(sr * secs);
+  const data = new Float32Array(n);
+  let phase = 0;
+  for (let i = 0; i < n; i++) {
+    const f = f0 + (f1 - f0) * (i / n);
+    phase += f / sr;
+    data[i] = Math.sin(2 * Math.PI * phase) * vol;
+  }
+  return b20buffer(b20ramp(data, sr), sr);
+}
+export function soundDtmf({ digits = '123', toneSec = 0.12, gapSec = 0.06, volume = 0.3, sampleRate = 44100 } = {}) {
+  const text = String(digits || '').replace(/[^0-9*#]/g, '');
+  if (!text) throw new Error('Type the digits to dial first, using 0-9, star and hash.');
+  const sr = Number(sampleRate) || 44100;
+  const tone = Math.max(0.02, Number(toneSec) || 0.12), gap = Math.max(0, Number(gapSec) || 0);
+  const per = Math.round(sr * tone), pause = Math.round(sr * gap);
+  const data = new Float32Array(per * text.length + pause * (text.length - 1));
+  let at = 0;
+  for (let d = 0; d < text.length; d++) {
+    const [lo, hi] = DTMF_FREQS[text[d]];
+    for (let i = 0; i < per; i++) {
+      const t = i / sr;
+      data[at + i] = (Math.sin(2 * Math.PI * lo * t) + Math.sin(2 * Math.PI * hi * t)) * 0.5 * volume;
+    }
+    at += per + (d < text.length - 1 ? pause : 0);
+  }
+  return b20buffer(data, sr);
+}
+export function soundNoise({ type = 'white', seconds = 1, volume = 0.3, sampleRate = 44100 } = {}) {
+  const secs = Number(seconds), vol = Number(volume);
+  if (!(secs > 0) || secs > 120) throw new Error('The length has to be between 0 and 120 seconds.');
+  const sr = Number(sampleRate) || 44100;
+  const n = Math.round(sr * secs);
+  const data = new Float32Array(n);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, brown = 0;
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed / 0x7fffffff) * 2 - 1; };
+  for (let i = 0; i < n; i++) {
+    const w = rnd();
+    if (type === 'pink') {
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+      b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+      const p = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+      b6 = w * 0.115926;
+      data[i] = p * vol;
+    } else if (type === 'brown') {
+      brown = (brown + 0.02 * w) / 1.02;
+      data[i] = brown * 3.5 * vol;
+    } else {
+      data[i] = w * vol;
+    }
+  }
+  return b20buffer(b20ramp(data, sr), sr);
+}
+export function soundMetronome({ bpm = 100, beats = 8, volume = 0.5, sampleRate = 44100 } = {}) {
+  const rate = Number(bpm), count = Math.max(1, Math.round(Number(beats) || 8));
+  if (!(rate >= 20) || rate > 300) throw new Error('The tempo has to be between 20 and 300 beats a minute.');
+  const sr = Number(sampleRate) || 44100;
+  const per = sr * (60 / rate);
+  const n = Math.round(per * count);
+  const data = new Float32Array(n);
+  const click = Math.round(sr * 0.03);
+  for (let b = 0; b < count; b++) {
+    const start = Math.round(b * per);
+    const freq = b === 0 ? 1600 : 1000;
+    for (let i = 0; i < click && start + i < n; i++) {
+      const t = i / sr;
+      data[start + i] += Math.sin(2 * Math.PI * freq * t) * Math.exp(-t * 90) * volume;
+    }
+  }
+  return b20buffer(data, sr);
+}
+export function soundGen(mode, o = {}) {
+  if (mode === 'sweep') return soundSweep(o);
+  if (mode === 'dtmf') return soundDtmf(o);
+  if (mode === 'noise') return soundNoise(o);
+  if (mode === 'metronome') return soundMetronome(o);
+  return soundTone(o);
+}

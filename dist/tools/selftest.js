@@ -2071,6 +2071,97 @@ await test('a WAV goes out and comes back the same', async () => {
   return 'a 0.2 second tone survives the trip at the same level';
 });
 
+await test('a steady tone has the right length and pitch', async () => {
+  const sr = 44100;
+  const b = E.soundTone({ freq: 440, seconds: 1, volume: 0.3, shape: 'sine', sampleRate: sr });
+  if (b.numberOfChannels !== 1) throw new Error('not mono');
+  if (Math.abs(b.duration - 1) > 0.001) throw new Error('one second came out as ' + b.duration.toFixed(3));
+  const d = b.getChannelData(0);
+  let crossings = 0;
+  for (let i = 1; i < d.length; i++) if ((d[i - 1] < 0 && d[i] >= 0) || (d[i - 1] >= 0 && d[i] < 0)) crossings++;
+  const hz = crossings / 2;
+  if (Math.abs(hz - 440) > 2) throw new Error('440 Hz gave ' + hz.toFixed(1) + ' cycles');
+  const peak = E.audioPeak(b);
+  if (Math.abs(peak - 0.3) > 0.02) throw new Error('the level is ' + peak.toFixed(2));
+  const square = E.soundTone({ freq: 220, seconds: 0.5, volume: 0.5, shape: 'square', sampleRate: sr });
+  const sd = square.getChannelData(0);
+  let high = 0;
+  for (let i = 1000; i < sd.length; i++) if (Math.abs(Math.abs(sd[i]) - 0.5) < 0.02) high++;
+  if (high < (sd.length - 1000) * 0.9) throw new Error('the square wave is not flat on top');
+  let threw = false;
+  try { E.soundTone({ freq: 0, seconds: 1 }); } catch { threw = true; }
+  if (!threw) throw new Error('a zero pitch was accepted');
+  return 'one second of 440 Hz, 440 cycles, level 0.3, and a square wave that is flat on top';
+});
+
+await test('a sweep moves from the low pitch to the high one', async () => {
+  const sr = 44100;
+  const b = E.soundSweep({ from: 200, to: 2000, seconds: 1, volume: 0.3, sampleRate: sr });
+  if (Math.abs(b.duration - 1) > 0.001) throw new Error('length ' + b.duration);
+  const d = b.getChannelData(0);
+  const count = (from, to) => {
+    let c = 0;
+    for (let i = from + 1; i < to; i++) if ((d[i - 1] < 0 && d[i] >= 0) || (d[i - 1] >= 0 && d[i] < 0)) c++;
+    return c;
+  };
+  const early = count(1000, 1000 + 4410);
+  const late = count(d.length - 4410, d.length);
+  if (!(late > early * 4)) throw new Error('early crossings ' + early + ', late ' + late);
+  return 'about ' + early + ' crossings at the start and ' + late + ' at the end';
+});
+
+await test('phone keypad tones use the right two pitches', async () => {
+  const map = { '1': [697, 1209], '5': [770, 1336], '9': [852, 1477], '0': [941, 1336], '*': [941, 1209], '#': [941, 1477] };
+  for (const [digit, want] of Object.entries(map)) {
+    const got = E.DTMF_FREQS[digit];
+    if (!got || got[0] !== want[0] || got[1] !== want[1]) throw new Error(digit + ' gave ' + JSON.stringify(got));
+  }
+  const b = E.soundDtmf({ digits: '123', toneSec: 0.1, gapSec: 0.05, volume: 0.3, sampleRate: 44100 });
+  const want = 44100 * (0.1 * 3 + 0.05 * 2);
+  if (Math.abs(b.length - want) > 2) throw new Error('three tones came out as ' + b.length + ' samples, wanted ' + want);
+  const noisy = E.soundDtmf({ digits: '1 2-3x', toneSec: 0.1, gapSec: 0, sampleRate: 8000 });
+  if (Math.abs(noisy.length - 8000 * 0.3) > 2) throw new Error('letters and spaces were not ignored');
+  let threw = false;
+  try { E.soundDtmf({ digits: 'abc' }); } catch { threw = true; }
+  if (!threw) throw new Error('a number with no digits in it was accepted');
+  return 'the keypad pairs are right and three tones take the expected time';
+});
+
+await test('pink noise is softer at the top than white noise', async () => {
+  const sr = 44100;
+  const bright = (buf) => {
+    const d = buf.getChannelData(0);
+    let total = 0, diff = 0;
+    for (let i = 1; i < d.length; i++) { total += d[i] * d[i]; diff += (d[i] - d[i - 1]) ** 2; }
+    return diff / (total || 1);
+  };
+  const white = E.soundNoise({ type: 'white', seconds: 0.5, volume: 0.3, sampleRate: sr });
+  const pink = E.soundNoise({ type: 'pink', seconds: 0.5, volume: 0.3, sampleRate: sr });
+  const brown = E.soundNoise({ type: 'brown', seconds: 0.5, volume: 0.3, sampleRate: sr });
+  const w = bright(white), p = bright(pink), br = bright(brown);
+  if (!(p < w * 0.5)) throw new Error('pink is not softer at the top: white ' + w.toFixed(4) + ', pink ' + p.toFixed(4));
+  if (!(br < p)) throw new Error('brown is not the deepest: pink ' + p.toFixed(4) + ', brown ' + br.toFixed(4));
+  if (E.audioPeak(white) > 0.4) throw new Error('white noise went past its level');
+  return 'white ' + w.toFixed(4) + ', pink ' + p.toFixed(4) + ', brown ' + br.toFixed(4);
+});
+
+await test('a metronome clicks on the beat', async () => {
+  const sr = 44100;
+  const b = E.soundMetronome({ bpm: 120, beats: 4, volume: 0.5, sampleRate: sr });
+  if (Math.abs(b.duration - 2) > 0.01) throw new Error('four beats at 120 came out as ' + b.duration.toFixed(2) + 's');
+  const d = b.getChannelData(0);
+  const beat = Math.round((sr * 60) / 120);
+  const peakAt = (from, to) => { let p = 0; for (let i = from; i < to && i < d.length; i++) p = Math.max(p, Math.abs(d[i])); return p; };
+  const first = peakAt(0, 2000), between = peakAt(3000, beat - 1), second = peakAt(beat, beat + 2000);
+  if (!(first > 0.2)) throw new Error('the first click is ' + first.toFixed(2));
+  if (!(between < 0.05)) throw new Error('the space between clicks is not quiet: ' + between.toFixed(2));
+  if (!(second > 0.2)) throw new Error('the second click is ' + second.toFixed(2));
+  let threw = false;
+  try { E.soundMetronome({ bpm: 5 }); } catch { threw = true; }
+  if (!threw) throw new Error('an impossible tempo was accepted');
+  return 'four clicks in two seconds with quiet in between';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

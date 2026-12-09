@@ -2914,6 +2914,65 @@ export const tools = [
     accept: '', multiple: false, custom: 'timers', noRun: true, noFiles: true,
     fields: [],
   },
+  {
+    slug: 'sound-generator', cat: 'media', name: 'Make a sound', nameBn: 'শব্দ বানান', nameHi: 'आवाज़ बनाएँ',
+    desc: 'A steady tone, a sweep from one pitch to another, phone keypad tones for a number, white, pink or brown noise, or a metronome at any tempo, saved as WAV.',
+    descBn: 'একটানা টোন, এক পিচ থেকে আরেকটায় সুইপ, নম্বরের ফোনের বোতামের শব্দ, সাদা-গোলাপি-বাদামি নয়েজ, বা যেকোনো টেম্পোতে মেট্রোনোম, WAV-এ সেভ হবে।',
+    descHi: 'एक लगातार टोन, एक सुर से दूसरे तक स्वीप, किसी नंबर के फ़ोन बटन की आवाज़, सफ़ेद-गुलाबी-भूरा शोर, या किसी भी गति पर मेट्रोनोम, WAV में सेव होगा।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to make', type: 'select', wide: true, value: 'tone', options: [
+        { v: 'tone', label: 'A steady tone' },
+        { v: 'sweep', label: 'A sweep from one pitch to another' },
+        { v: 'dtmf', label: 'Phone keypad tones' },
+        { v: 'noise', label: 'White, pink or brown noise' },
+        { v: 'metronome', label: 'A metronome' },
+      ] },
+      { name: 'freq', label: 'Pitch (Hz)', type: 'number', value: 440, showFor: ['tone'] },
+      { name: 'shape', label: 'Sound shape', type: 'select', value: 'sine', showFor: ['tone'], options: [{ v: 'sine', label: 'Smooth (sine)' }, { v: 'square', label: 'Square' }, { v: 'triangle', label: 'Triangle' }, { v: 'sawtooth', label: 'Sawtooth' }] },
+      { name: 'from', label: 'Start pitch (Hz)', type: 'number', value: 200, showFor: ['sweep'] },
+      { name: 'to', label: 'End pitch (Hz)', type: 'number', value: 2000, showFor: ['sweep'] },
+      { name: 'digits', label: 'Digits to dial (0-9, star, hash)', type: 'text', value: '12345', showFor: ['dtmf'] },
+      { name: 'toneSec', label: 'Each tone for (seconds)', type: 'number', value: 0.12, showFor: ['dtmf'] },
+      { name: 'gapSec', label: 'Gap between tones (seconds)', type: 'number', value: 0.06, showFor: ['dtmf'] },
+      { name: 'noiseType', label: 'Which noise', type: 'select', value: 'white', showFor: ['noise'], options: [{ v: 'white', label: 'White, even at every pitch' }, { v: 'pink', label: 'Pink, softer at the top' }, { v: 'brown', label: 'Brown, deep rumble' }] },
+      { name: 'bpm', label: 'Beats a minute', type: 'number', value: 100, showFor: ['metronome'] },
+      { name: 'beats', label: 'How many beats', type: 'number', value: 8, showFor: ['metronome'] },
+      { name: 'seconds', label: 'Length (seconds)', type: 'number', value: 2, showFor: ['tone', 'sweep', 'noise'] },
+      { name: 'volume', label: 'Volume (0.3 is gentle)', type: 'number', value: 0.3, showFor: ['tone', 'sweep', 'dtmf', 'noise', 'metronome'] },
+    ],
+    warn: 'Output is WAV (uncompressed). MP3 needs a paid or very heavy library, so it is left out on purpose.',
+    async run({ opts }) {
+      const mode = opts.mode || 'tone';
+      const vol = opts.volume === '' || opts.volume == null ? 0.3 : +opts.volume;
+      const secs = +opts.seconds || 2;
+      let audio, name, note;
+      if (mode === 'sweep') {
+        audio = E.soundSweep({ from: +opts.from, to: +opts.to, seconds: secs, volume: vol });
+        name = 'sweep-' + opts.from + '-' + opts.to + 'hz.wav';
+        note = 'sweeping ' + opts.from + ' Hz to ' + opts.to + ' Hz · ';
+      } else if (mode === 'dtmf') {
+        audio = E.soundDtmf({ digits: opts.digits, toneSec: +opts.toneSec, gapSec: +opts.gapSec, volume: vol });
+        const digits = String(opts.digits || '').replace(/[^0-9*#]/g, '');
+        name = 'keypad-' + digits.slice(0, 12) + '.wav';
+        note = digits.length + ' tones · ';
+      } else if (mode === 'noise') {
+        audio = E.soundNoise({ type: opts.noiseType, seconds: secs, volume: vol });
+        name = (opts.noiseType || 'white') + '-noise.wav';
+        note = (opts.noiseType || 'white') + ' noise · ';
+      } else if (mode === 'metronome') {
+        audio = E.soundMetronome({ bpm: +opts.bpm, beats: +opts.beats, volume: vol });
+        name = 'metronome-' + opts.bpm + 'bpm.wav';
+        note = opts.beats + ' beats at ' + opts.bpm + ' a minute · ';
+      } else {
+        audio = E.soundTone({ freq: +opts.freq, seconds: secs, volume: vol, shape: opts.shape });
+        name = 'tone-' + opts.freq + 'hz.wav';
+        note = opts.shape + ' at ' + opts.freq + ' Hz · ';
+      }
+      const wav = E.audioToWav(audio);
+      return [out(name, E.toBlob(wav, 'audio/wav'), note + audio.duration.toFixed(2) + 's · ' + E.fmtKB(wav.length))];
+    },
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;
