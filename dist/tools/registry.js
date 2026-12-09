@@ -1565,21 +1565,54 @@ export const tools = [
   /* ---------------- EVERYDAY (B4) ---------------- */
   {
     slug: 'password', cat: 'utilities', name: 'Make a password', nameBn: 'পাসওয়ার্ড বানান', nameHi: 'पासवर्ड बनाएँ',
-    desc: 'A random password made in this browser. Nothing is sent anywhere.',
-    descBn: 'এই ব্রাউজারেই তৈরি হয়, কোথাও যায় না।',
-    descHi: 'इसी ब्राउज़र में बनता है, कहीं नहीं जाता।',
-    accept: '', multiple: false, noFiles: true,
+    desc: 'A random password or a word passphrase made in this browser, or an honest check of a password you already use.',
+    descBn: 'এই ব্রাউজারেই র‍্যান্ডম পাসওয়ার্ড বা শব্দের পাসফ্রেজ, বা আপনার পুরনো পাসওয়ার্ড কত শক্ত তার সৎ হিসেব।',
+    descHi: 'इसी ब्राउज़र में यादृच्छिक पासवर्ड या शब्दों का पासफ़्रेज़, या पुराने पासवर्ड की ईमानदार जाँच।',
+    accept: '', multiple: false, noFiles: true, textInput: 'The password to check', textFor: ['strength'],
+    textPlaceholder: 'type the password you want to check',
     fields: [
-      { name: 'length', label: 'Length', type: 'number', value: 16 },
-      { name: 'symbols', label: 'Include symbols', type: 'check', value: true },
-      { name: 'digits', label: 'Include numbers', type: 'check', value: true },
-      { name: 'upper', label: 'Include capitals', type: 'check', value: true },
-      { name: 'avoidAmbiguous', label: 'Avoid look-alike characters', type: 'check', value: true },
+      { name: 'mode', label: 'What you need', type: 'select', wide: true, value: 'password', options: [
+        { v: 'password', label: 'A random password' },
+        { v: 'passphrase', label: 'A passphrase of words' },
+        { v: 'strength', label: 'Check a password I already use' },
+      ] },
+      { name: 'length', label: 'Length', type: 'number', value: 16, showFor: ['password'] },
+      { name: 'symbols', label: 'Include symbols', type: 'check', value: true, showFor: ['password'] },
+      { name: 'digits', label: 'Include numbers', type: 'check', value: true, showFor: ['password'] },
+      { name: 'upper', label: 'Include capitals', type: 'check', value: true, showFor: ['password'] },
+      { name: 'avoidAmbiguous', label: 'Avoid look-alike characters', type: 'check', value: true, showFor: ['password'] },
+      { name: 'words', label: 'How many words', type: 'number', value: 4, showFor: ['passphrase'] },
+      { name: 'sep', label: 'Between the words', type: 'select', value: '-', showFor: ['passphrase'], options: [
+        { v: '-', label: 'Dash' }, { v: '.', label: 'Dot' }, { v: '_', label: 'Underscore' }, { v: ' ', label: 'Space' },
+      ] },
+      { name: 'capitalize', label: 'Start each word with a capital', type: 'check', showFor: ['passphrase'] },
+      { name: 'number', label: 'Add a number at the end', type: 'check', showFor: ['passphrase'] },
     ],
+    warn: 'Everything here happens in this browser. The check is a rough estimate of how many guesses a password would take, not a test of whether it has leaked.',
     async run({ opts }) {
+      const mode = opts.mode || 'password';
+      const enc = (t) => E.toBlob(new TextEncoder().encode(t), 'text/plain');
+      if (mode === 'strength') {
+        const r = E.passwordStrength(opts.text || '');
+        const lines = [
+          'How strong: ' + r.label,
+          'Roughly ' + r.bits + ' bits of guessing room',
+          'A fast attacker trying ten thousand million guesses a second would need ' + r.guessText,
+          '',
+          r.warnings.length ? 'Worth fixing:' : 'Nothing obvious to fix in the pattern.',
+          ...r.warnings.map((w) => '- ' + w),
+          '',
+          'The password itself is not written into this file.',
+        ];
+        return [out('password-check.txt', enc(lines.join('\n') + '\n'), r.label + ' · about ' + r.bits + ' bits')];
+      }
+      if (mode === 'passphrase') {
+        const sep = opts.sep == null ? '-' : opts.sep;
+        const pw = E.passphraseGen({ words: +opts.words, sep, capitalize: !!opts.capitalize, number: !!opts.number });
+        return [out('passphrase.txt', enc(pw + '\n'), pw.length + ' characters · ' + pw.split(sep).length + ' parts')];
+      }
       const pw = E.passwordGen({ length: +opts.length, symbols: !!opts.symbols, digits: !!opts.digits, upper: !!opts.upper, avoidAmbiguous: !!opts.avoidAmbiguous });
-      const blob = E.toBlob(new TextEncoder().encode(pw + '\n'), 'text/plain');
-      return [out('password.txt', blob, pw.length + ' characters')];
+      return [out('password.txt', enc(pw + '\n'), pw.length + ' characters')];
     },
   },
   {
@@ -1641,16 +1674,44 @@ export const tools = [
     },
   },
   {
-    slug: 'hash-text', cat: 'dev', name: 'Hash text', nameBn: 'টেক্সট হ্যাশ', nameHi: 'टेक्स्ट हैश',
-    desc: 'SHA-1, SHA-256 or SHA-512 fingerprint of some text.',
-    descBn: 'লেখার SHA-1, SHA-256 বা SHA-512।',
-    descHi: 'टेक्स्ट का SHA-1, SHA-256 या SHA-512।',
-    accept: '', multiple: false, noFiles: true, textInput: 'Text to hash',
-    fields: [{ name: 'algo', label: 'Hash', type: 'select', value: 'SHA-256', options: [{ v: 'SHA-1', label: 'SHA-1' }, { v: 'SHA-256', label: 'SHA-256' }, { v: 'SHA-512', label: 'SHA-512' }] }],
-    async run({ opts }) {
-      const hex = await E.hashText(opts.text || '', opts.algo);
-      const blob = E.toBlob(new TextEncoder().encode(hex + '\n'), 'text/plain');
-      return [out(opts.algo.toLowerCase().replace('-', '') + '.txt', blob, hex.slice(0, 24) + '...')];
+    slug: 'hash-text', cat: 'dev', name: 'Hash text or a file', nameBn: 'টেক্সট বা ফাইলের হ্যাশ', nameHi: 'टेक्स्ट या फ़ाइल का हैश',
+    desc: 'SHA-1, SHA-256 or SHA-512 fingerprint of some text, a signature made with a secret key, or a fingerprint of any file you drop in.',
+    descBn: 'লেখার SHA-1, SHA-256 বা SHA-512, গোপন চাবি দিয়ে সই, বা যেকোনো ফাইলের ফিঙ্গারপ্রিন্ট।',
+    descHi: 'टेक्स्ट का SHA-1, SHA-256 या SHA-512, गुप्त कुंजी से हस्ताक्षर, या किसी भी फ़ाइल की फ़िंगरप्रिंट।',
+    accept: '*', multiple: false, textInput: 'Text to hash', textFor: ['text', 'hmac'],
+    textPlaceholder: 'type or paste the text here',
+    fields: [
+      { name: 'mode', label: 'What to hash', type: 'select', wide: true, value: 'text', options: [
+        { v: 'text', label: 'Some text' },
+        { v: 'hmac', label: 'Text signed with a key (HMAC)' },
+        { v: 'file', label: 'A file' },
+      ] },
+      { name: 'algo', label: 'Hash', type: 'select', value: 'SHA-256', options: [{ v: 'SHA-1', label: 'SHA-1' }, { v: 'SHA-256', label: 'SHA-256' }, { v: 'SHA-512', label: 'SHA-512' }] },
+      { name: 'key', label: 'Secret key', type: 'text', placeholder: 'the key you and the other side share', showFor: ['hmac'] },
+    ],
+    warn: 'A hash proves a file has not changed. It is not encryption and it cannot be undone. HMAC signs with a shared key, so anyone with the same key can sign too.',
+    async run({ files, opts }) {
+      const algo = opts.algo || 'SHA-256';
+      const short = algo.toLowerCase().replace('-', '');
+      const mode = opts.mode || 'text';
+      const enc = (t) => E.toBlob(new TextEncoder().encode(t), 'text/plain');
+      if (mode === 'file') {
+        const f = files && files[0];
+        if (!f) throw new Error('Drop a file first, or pick one of the text modes.');
+        const hex = await E.hashFile(f, algo);
+        const sizeText = f.size < 1000 ? f.size + ' bytes' : E.fmtKB(f.size);
+        const body = 'File: ' + f.name + '\nSize: ' + sizeText + '\n' + algo + ': ' + hex + '\n';
+        return [out(E.baseName(f.name) + '-' + short + '.txt', enc(body), hex.slice(0, 24) + '...')];
+      }
+      if (mode === 'hmac') {
+        const key = opts.key || '';
+        if (!key) throw new Error('Type the shared key first. The same key gives the same signature every time.');
+        const hex = await E.hmacHex(opts.text || '', key, algo);
+        const body = 'HMAC-' + algo + '\nKey length: ' + key.length + ' characters\nSignature: ' + hex + '\n';
+        return [out('hmac-' + short + '.txt', enc(body), hex.slice(0, 24) + '...')];
+      }
+      const hex = await E.hashText(opts.text || '', algo);
+      return [out(short + '.txt', enc(hex + '\n'), hex.slice(0, 24) + '...')];
     },
   },
   {
@@ -1667,15 +1728,16 @@ export const tools = [
     },
   },
   {
-    slug: 'url-codec', cat: 'dev', name: 'Encode a link', nameBn: 'লিংক এনকোড', nameHi: 'लिंक एनकोड',
-    desc: 'Percent-encode text for a URL, or decode it back.',
-    descBn: 'URL-এর জন্য লেখা এনকোড বা ডিকোড করুন।',
-    descHi: 'URL के लिए टेक्स्ट एनकोड या डिकोड करें।',
+    slug: 'url-codec', cat: 'dev', name: 'Encode, clean and check a link', nameBn: 'লিংক এনকোড, পরিষ্কার আর পরীক্ষা', nameHi: 'लिंक एनकोड, साफ़ और जाँच',
+    desc: 'Percent-encode text for a URL, decode it back, clean tracking off a link, take one apart, or look a link over before you open it.',
+    descBn: 'URL-এর জন্য লেখা এনকোড বা ডিকোড করুন, লিংক থেকে ট্র্যাকিং সরান, লিংক ভাগ করুন, বা খোলার আগে দেখে নিন।',
+    descHi: 'URL के लिए टेक्स्ट एनकोड या डिकोड करें, लिंक से ट्रैकिंग हटाएँ, लिंक तोड़ें, या खोलने से पहले जाँचें।',
     accept: '', multiple: false, noFiles: true, textInput: 'Text or link',
-    textPlaceholder: 'text to encode, or a full link to clean or take apart',
+    textPlaceholder: 'text to encode, or a full link to clean, take apart or check',
     fields: [{ name: 'dir', label: 'What to do', type: 'select', value: 'encode', options: [
       { v: 'encode', label: 'Encode text for a link' }, { v: 'decode', label: 'Decode a link back to text' },
       { v: 'clean', label: 'Remove tracking from a link' }, { v: 'parse', label: 'Take a link apart' },
+      { v: 'check', label: 'Look a link over before opening it' },
     ] }],
     async run({ opts }) {
       const src = opts.text || '';
@@ -1689,6 +1751,22 @@ export const tools = [
         const res = E.urlParse(src);
         const blob = E.toBlob(new TextEncoder().encode(res.text), 'text/plain');
         return [out('link-parts.txt', blob, res.rows[1][1] + ' · ' + res.params.length + ' parameter(s) · ' + E.fmtKB(blob.size))];
+      }
+      if (opts.dir === 'check') {
+        const r = E.linkCheck(src);
+        const lines = [
+          'Link: ' + src.trim(),
+          'Address: ' + r.host,
+          'Secure: ' + (r.secure ? 'yes, it uses https' : 'no, it uses http'),
+          'Parts in the address: ' + r.parts,
+          'Length: ' + r.length + ' characters',
+          '',
+          r.flags.length ? 'What stands out:' : 'Nothing stands out in the address itself.',
+          ...r.flags.map((f) => '- ' + f),
+          '',
+          r.flags.length ? 'Treat it with care until you know who sent it and why.' : 'A clean address does not make a page safe. Only open links you were expecting.',
+        ];
+        return [out('link-check.txt', E.toBlob(new TextEncoder().encode(lines.join('\n') + '\n'), 'text/plain'), r.flags.length ? r.flags.length + ' thing(s) to look at' : 'nothing stands out')];
       }
       const res = opts.dir === 'encode' ? encodeURIComponent(src) : decodeURIComponent(src);
       const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');

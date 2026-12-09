@@ -26,7 +26,7 @@ let lang = new URLSearchParams(location.search).get('lang') || localStorage.getI
 if (['en', 'bn', 'hi'].includes(new URLSearchParams(location.search).get('lang'))) localStorage.setItem('fr-lang', new URLSearchParams(location.search).get('lang'));
 const t = (k) => (UI[lang] && UI[lang][k]) || UI.en[k];
 
-const state = { files: [], slots: {}, cropRect: null, results: [], tool: null, busy: false };
+const state = { files: [], slots: {}, cropRect: null, results: [], tool: null, busy: false, kept: {} };
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const localName = (tool) => (lang === 'bn' && tool.nameBn) || (lang === 'hi' && tool.nameHi) || tool.name;
@@ -603,6 +603,13 @@ function render() {
     const box = el('label', 'field widefield');
     box.append(el('span', null, tool.textInput === true ? 'Text' : tool.textInput));
     const ta = el('textarea'); ta.name = 'text'; ta.rows = 6; ta.placeholder = tool.textPlaceholder || '';
+    if (state.kept[tool.slug] && state.kept[tool.slug].text != null) ta.value = state.kept[tool.slug].text;
+    const rememberText = () => {
+      if (!state.kept[tool.slug]) state.kept[tool.slug] = {};
+      state.kept[tool.slug].text = ta.value;
+    };
+    ta.addEventListener('input', rememberText);
+    ta.addEventListener('change', rememberText);
     box.append(ta);
     panel.append(box);
     textBox = box;
@@ -651,6 +658,17 @@ function render() {
       } else if (f.type === 'check') { input = el('input'); input.type = 'checkbox'; input.name = f.name; if (f.value) input.checked = true; }
       else if (f.type === 'color') { input = el('input'); input.type = 'color'; input.name = f.name; input.value = f.value || '#ffffff'; }
       else { input = el('input'); input.type = f.type === 'number' ? 'number' : 'text'; input.name = f.name; if (f.value != null) input.value = f.value; if (f.placeholder) input.placeholder = f.placeholder; }
+      const kept = (state.kept[tool.slug] || {})[f.name];
+      if (kept != null) {
+        if (f.type === 'check') input.checked = !!kept;
+        else input.value = kept;
+      }
+      const remember = () => {
+        if (!state.kept[tool.slug]) state.kept[tool.slug] = {};
+        state.kept[tool.slug][f.name] = f.type === 'check' ? input.checked : input.value;
+      };
+      input.addEventListener('change', remember);
+      input.addEventListener('input', remember);
       row.append(input); form.append(row);
       if (f.name === 'mode') modeSelect = input;
       if (f.showFor) onlyFor.push([row, f.showFor]);

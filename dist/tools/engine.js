@@ -5992,3 +5992,135 @@ export async function svgToPng(text, { width = 800, bg = '' } = {}) {
   ctx.drawImage(img, 0, 0, c.width, c.height);
   return c;
 }
+
+/* ---------------- Security helpers: file hash, HMAC, passphrases, strength, link check ---------------- */
+
+export async function hashFile(file, algo = 'SHA-256') {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest(algo, buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function hmacHex(text, key, algo = 'SHA-256') {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(String(key == null ? '' : key)), { name: 'HMAC', hash: algo }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', k, enc.encode(String(text == null ? '' : text)));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const PASSPHRASE_WORDS = ('apple anchor arrow autumn basket beacon bicycle blanket bottle branch bridge bucket butter cabin candle canvas carpet castle cedar chalk cherry circle cliff cloud copper cotton crayon cricket crystal daisy desert dolphin dragon drawer drift eagle ember engine fabric falcon feather fence ferry fiddle field flint flower forest fossil fountain garden garlic ginger glacier globe granite grape gravel guitar hammer harbor hazel helmet heron hill honey horizon hunter island ivory jacket jasmine jungle kettle kitten ladder lagoon lantern lemon leopard letter lily linen lizard lobster locker lotus magnet mango maple marble market meadow melon mirror mitten monkey morning moss mountain muffin mustard needle nickel noodle north nutmeg oasis ocean olive onion orange orbit orchard otter oyster paddle palace pantry paper parrot peach peanut pebble pepper petal piano pickle pillow pilot pine planet plum pocket pollen pond poppy potato powder prairie pumpkin puzzle quartz quill rabbit radish raven ribbon river robin rocket rosemary rubber ruby saddle salmon sandal satin school season shadow shell shelter silver skipper slate sled smoke snail socket sofa solar sparrow spice spider spinach spring spruce squash squirrel stable star statue steam stone storm stream sugar summer sunset swan sweater syrup table tablet tailor temple thistle thunder ticket tiger timber toast tomato torch tortoise tower trail train tulip tunnel turtle umbrella valley vanilla velvet violin violet wagon walnut weather wheat whistle willow window winter wolf wonder wood wool yellow zebra zephyr').split(' ');
+
+export function passphraseGen({ words = 4, sep = '-', capitalize = false, number = false } = {}) {
+  const n = Math.max(3, Math.min(10, Math.round(Number(words) || 4)));
+  const list = PASSPHRASE_WORDS;
+  const bytes = crypto.getRandomValues(new Uint32Array(n + 1));
+  const picked = [];
+  for (let i = 0; i < n; i++) {
+    let w = list[bytes[i] % list.length];
+    if (capitalize) w = w.charAt(0).toUpperCase() + w.slice(1);
+    picked.push(w);
+  }
+  let s = picked.join(sep);
+  if (number) s += sep + ((bytes[n] % 90) + 10);
+  return s;
+}
+
+const COMMON_PASSWORDS = ['password', 'password1', 'password123', '123456', '12345678', '123456789', '12345', '1234567', 'qwerty', 'qwerty123', 'letmein', 'welcome', 'admin', 'iloveyou', 'monkey', 'dragon', 'football', 'abc123', '111111', 'sunshine', 'princess', 'indian', 'india123', 'india@123', 'master', 'shadow', 'superman', 'trustno1'];
+
+function humanSeconds(sec) {
+  if (!isFinite(sec) || sec > 3.15e9) return 'longer than a hundred years at that speed';
+  if (sec < 1) return 'less than a second';
+  if (sec < 60) return Math.round(sec) + ' seconds';
+  if (sec < 3600) return Math.round(sec / 60) + ' minutes';
+  if (sec < 86400) return Math.round(sec / 3600) + ' hours';
+  if (sec < 3.15e7) return Math.round(sec / 86400) + ' days';
+  return Math.round(sec / 3.15e7) + ' years';
+}
+
+export function passwordStrength(pw) {
+  const s = String(pw == null ? '' : pw);
+  if (!s) throw new Error('Type the password you want to check.');
+  const warnings = [];
+  let pool = 0;
+  if (/[a-z]/.test(s)) pool += 26;
+  if (/[A-Z]/.test(s)) pool += 26;
+  if (/[0-9]/.test(s)) pool += 10;
+  if (/[^A-Za-z0-9]/.test(s)) pool += 33;
+  let bits = s.length * Math.log2(Math.max(2, pool));
+  const lower = s.toLowerCase();
+  if (COMMON_PASSWORDS.includes(lower)) {
+    bits = Math.min(bits, 8);
+    warnings.push('This is one of the most tried passwords there is, so it is guessed first.');
+  }
+  if (/^(.)\1+$/.test(s)) {
+    bits = Math.min(bits, 10);
+    warnings.push('It is one character repeated.');
+  } else if (/(.)\1{2,}/.test(s)) {
+    bits -= 10;
+    warnings.push('Some characters repeat three times or more.');
+  }
+  if (/0123|1234|2345|3456|4567|5678|6789|abcd|qwer|asdf|zxcv/i.test(s)) {
+    bits -= 12;
+    warnings.push('It has a run of letters or numbers in order.');
+  }
+  if (/^\d+$/.test(s)) {
+    bits -= 8;
+    warnings.push('It is only numbers.');
+  }
+  if (/(19|20)\d\d/.test(s)) {
+    bits -= 8;
+    warnings.push('It carries a year, which is easy to try.');
+  }
+  if (/^[a-z]+$/.test(s) && s.length < 12) warnings.push('It is only lower-case letters.');
+  bits = Math.max(0, Math.round(bits));
+  const label = bits < 40 ? 'weak' : bits < 60 ? 'fair' : bits < 80 ? 'strong' : 'very strong';
+  const guesses = Math.pow(2, bits);
+  const perSecond = 1e10;
+  return {
+    bits,
+    label,
+    warnings,
+    guesses,
+    seconds: guesses / perSecond,
+    guessText: humanSeconds(guesses / perSecond),
+  };
+}
+
+const SHORTENERS = ['bit.ly', 't.co', 'goo.gl', 'tinyurl.com', 'ow.ly', 'is.gd', 'buff.ly', 'rebrand.ly', 'cutt.ly', 'rb.gy', 'shorturl.at', 't.ly', 'tiny.cc', 'tiny.one', 'bit.do', 'adf.ly'];
+const KNOWN_NAMES = ['paypal', 'paytm', 'phonepe', 'google', 'gmail', 'facebook', 'amazon', 'sbi', 'hdfc', 'icici', 'netflix', 'microsoft', 'apple', 'whatsapp', 'instagram', 'flipkart', 'irctc', 'upi', 'axis', 'kotak', 'aadhaar', 'epfo'];
+
+export function linkCheck(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) throw new Error('Paste a link first.');
+  let u;
+  try {
+    u = new URL(s);
+  } catch (e) {
+    throw new Error('That is not a full link. It has to start with http:// or https://');
+  }
+  const flags = [];
+  const host = u.hostname.toLowerCase();
+  const parts = host.split('.');
+  if (u.protocol !== 'https:') flags.push('It is not secure (http, not https), so anything typed on that page can be read on the way.');
+  if (u.username || u.password) flags.push('The link carries a user name in front of the address, a trick for making a strange site look familiar.');
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) flags.push('The address is a bare number (an IP address) instead of a name.');
+  if (host.includes('xn--')) flags.push('The address uses encoded characters, which can hide a lookalike spelling.');
+  if (SHORTENERS.includes(host)) flags.push('This is a link shortener, so the real address stays hidden until it opens.');
+  if (parts.length >= 5) flags.push('The address has ' + parts.length + ' parts, more than an ordinary site.');
+  if (u.port && u.port !== '80' && u.port !== '443') flags.push('It asks for an unusual port (' + u.port + ').');
+  if (s.length > 200) flags.push('The link is very long (' + s.length + ' characters), which is often used to bury the end.');
+  if (/%[0-9a-f]{2}%[0-9a-f]{2}%[0-9a-f]{2}/i.test(s)) flags.push('It is heavily encoded, which can hide where it really goes.');
+  const middle = parts.slice(0, Math.max(0, parts.length - 2)).join('.');
+  const inMiddle = KNOWN_NAMES.find((b) => middle.includes(b));
+  if (inMiddle) flags.push('A familiar name ("' + inMiddle + '") sits in the middle of the address, not at the end where the real site would put it.');
+  const unleet = host.replace(/0/g, 'o').replace(/1/g, 'l').replace(/3/g, 'e').replace(/5/g, 's').replace(/7/g, 't');
+  const spelled = KNOWN_NAMES.find((b) => unleet.includes(b) && !host.includes(b));
+  if (spelled) flags.push('The address spells "' + spelled + '" only after swapping numbers for letters, which is a common trick.');
+  return {
+    flags,
+    host,
+    secure: u.protocol === 'https:',
+    parts: parts.length,
+    length: s.length,
+  };
+}

@@ -2329,6 +2329,48 @@ await test('an SVG comes back smaller with its viewBox kept', async () => {
   return r.before + ' bytes to ' + r.after + ', ' + info.elements + ' elements, messy export ' + m.elements + ' elements, cleaned file reads back';
 });
 
+await test('a file and the same text hash to the same fingerprint', async () => {
+  const want = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const fromText = await E.hashText('abc', 'SHA-256');
+  if (fromText !== want) throw new Error('the text hash came out as ' + fromText);
+  const fromFile = await E.hashFile(new File(['abc'], 'abc.txt', { type: 'text/plain' }), 'SHA-256');
+  if (fromFile !== want) throw new Error('the file hash came out as ' + fromFile);
+  const mac = await E.hmacHex('The quick brown fox jumps over the lazy dog', 'key', 'SHA-256');
+  if (mac !== 'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8') throw new Error('the HMAC came out as ' + mac);
+  const mac2 = await E.hmacHex('The quick brown fox jumps over the lazy dog', 'key2', 'SHA-256');
+  if (mac2 === mac) throw new Error('a different key gave the same signature');
+  return 'text and file agree, HMAC changes with the key';
+});
+
+await test('a passphrase keeps its word count and the check is honest', async () => {
+  const pw = E.passphraseGen({ words: 5, sep: '-', capitalize: true, number: true });
+  const parts = pw.split('-');
+  if (parts.length !== 6) throw new Error('five words plus a number should be six parts, got ' + parts.length + ' in ' + pw);
+  if (!E.PASSPHRASE_WORDS.includes(parts[0].toLowerCase())) throw new Error('the first part is not from the word list: ' + parts[0]);
+  if (!/^\d{2}$/.test(parts[5])) throw new Error('the number on the end looks wrong: ' + parts[5]);
+  const weak = E.passwordStrength('password');
+  if (weak.label !== 'weak' || weak.bits > 10 || !weak.warnings.length) throw new Error('the most used password came out as ' + weak.label + ' with ' + weak.bits + ' bits');
+  const good = E.passwordStrength('9kR!vQ2m#Lw7Zt');
+  if (good.bits < 60) throw new Error('a mixed 14 character password came out at only ' + good.bits + ' bits');
+  const run = E.passwordStrength('abcd1234');
+  if (!run.warnings.length) throw new Error('a run of letters and numbers raised no warning');
+  return 'passphrase ' + pw.length + ' characters, weak ' + weak.bits + ' bits, mixed ' + good.bits + ' bits';
+});
+
+await test('a link that pretends to be someone is called out', async () => {
+  const bad = E.linkCheck('http://paypal.com.secure-login.example/x');
+  const kinds = bad.flags.join(' | ');
+  if (!bad.flags.some((f) => f.includes('not secure'))) throw new Error('the http link was not flagged: ' + kinds);
+  if (!bad.flags.some((f) => f.includes('familiar name'))) throw new Error('the borrowed name was not flagged: ' + kinds);
+  const plain = E.linkCheck('https://www.example.com/a?b=1');
+  if (plain.flags.length) throw new Error('a plain link raised ' + plain.flags.length + ' flags: ' + plain.flags.join(' | '));
+  const short = E.linkCheck('https://bit.ly/xyz');
+  if (!short.flags.some((f) => f.includes('shortener'))) throw new Error('the shortener was not flagged');
+  const leet = E.linkCheck('https://paypa1-login.example/');
+  if (!leet.flags.some((f) => f.includes('swapping numbers'))) throw new Error('the number-for-letter spelling was not flagged: ' + leet.flags.join(' | '));
+  return bad.flags.length + ' flags on the fake, none on the plain link, ' + short.flags.length + ' on the shortener';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
