@@ -1867,6 +1867,109 @@ export const tools = [
     },
   },
 
+  {
+    slug: 'ip-tools', cat: 'dev', name: 'Work out an IP address', nameBn: 'আইপি অ্যাড্রেস বের করুন', nameHi: 'आईपी पता निकालें',
+    desc: 'Explain an address in binary and hex, show the network, broadcast, mask and usable range for a CIDR block, turn a range into CIDR blocks, split a block into subnets, or tidy up an IPv6 address.',
+    descBn: 'অ্যাড্রেসের বাইনারি-হেক্স, CIDR ব্লকের নেটওয়ার্ক-ব্রডকাস্ট-মাস্ক-রেঞ্জ, রেঞ্জ থেকে CIDR, সাবনেট ভাগ, IPv6 সাজানো।',
+    descHi: 'पता बाइनरी और हेक्स में, CIDR ब्लॉक का नेटवर्क, ब्रॉडकास्ट, मास्क और रेंज, रेंज से CIDR, सबनेट में बाँटना, IPv6 सुधारना।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Address or block',
+    textPlaceholder: '192.168.1.10/24   or   10.0.0.1',
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', value: 'subnet', options: [
+        { v: 'subnet', label: 'Details of a block (network, mask, range)' }, { v: 'explain', label: 'One address in binary and hex' },
+        { v: 'range', label: 'CIDR blocks for an address range' }, { v: 'split', label: 'Split a block into subnets' },
+        { v: 'v6', label: 'Tidy up an IPv6 address' },
+      ] },
+      { name: 'extra', label: 'End address, or the new prefix for splitting', type: 'text', placeholder: '10.0.0.255  or  26' },
+    ],
+    async run({ opts }) {
+      const src = (opts.text || '').trim();
+      const extra = (opts.extra || '').trim();
+      if (!src) throw new Error('Put an address in first.');
+      let body, note;
+      if (opts.mode === 'explain') {
+        body = E.explainIpv4(src).map(([k, v]) => k + ': ' + v).join('\n') + '\n';
+        note = 'one address explained';
+      } else if (opts.mode === 'subnet') {
+        const info = E.subnetInfo(src);
+        body = info.rows.map(([k, v]) => k + ': ' + v).join('\n') + '\n';
+        note = info.hosts + ' usable addresses';
+      } else if (opts.mode === 'range') {
+        if (!extra) throw new Error('Put the last address of the range in the second box.');
+        const list = E.rangeToCidrs(src, extra);
+        body = list.join('\n') + '\n';
+        note = list.length + ' block(s)';
+      } else if (opts.mode === 'split') {
+        if (!extra) throw new Error('Put the new prefix in the second box, like 26.');
+        const list = E.splitSubnets(src, extra);
+        body = list.join('\n') + '\n';
+        note = list.length + ' subnet(s)';
+      } else {
+        const full = E.ipv6Expand(src);
+        body = 'Full: ' + full + '\nShort: ' + E.ipv6Compress(src) + '\n';
+        note = 'eight groups, tidied';
+      }
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('address.txt', blob, note + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'chmod-calc', cat: 'dev', name: 'File permissions in numbers and letters', nameBn: 'ফাইলের অনুমতি সংখ্যা ও অক্ষরে', nameHi: 'फ़ाइल अनुमतियाँ अंकों और अक्षरों में',
+    desc: 'Turn 755 into rwxr-xr-x, or rw-r--r-- into 644, and see in plain words who may do what.',
+    descBn: '755 থেকে rwxr-xr-x, বা rw-r--r-- থেকে 644, আর সহজ কথায় কে কী করতে পারে।',
+    descHi: '755 से rwxr-xr-x, या rw-r--r-- से 644, और सरल शब्दों में कौन क्या कर सकता है।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Permissions',
+    textPlaceholder: '755  or  rwxr-xr-x',
+    fields: [],
+    async run({ opts }) {
+      const r = E.chmodParse(opts.text);
+      const body = 'Octal: ' + r.octal + '\nSymbolic: ' + r.symbolic + '\nSpecial bits: ' + r.special + '\n\n' + r.explain + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('permissions.txt', blob, r.octal + ' · ' + r.symbolic)];
+    },
+  },
+  {
+    slug: 'reference-sheet', cat: 'dev', name: 'Reference sheets', nameBn: 'রেফারেন্স তালিকা', nameHi: 'संदर्भ सूचियाँ',
+    desc: 'HTTP status codes, request and response headers, file types, the git commands worth remembering, and the ASCII table, ready to save or copy.',
+    descBn: 'HTTP স্ট্যাটাস কোড, হেডার, ফাইল টাইপ, দরকারি git কমান্ড, ASCII টেবিল, সেভ বা কপি করার জন্য।',
+    descHi: 'HTTP स्टेटस कोड, हेडर, फ़ाइल प्रकार, काम के git कमांड, ASCII टेबल, सेव या कॉपी के लिए।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'kind', label: 'Which sheet', type: 'select', value: 'status', options: [
+        { v: 'status', label: 'HTTP status codes' }, { v: 'headers', label: 'HTTP headers' }, { v: 'mime', label: 'File types (MIME)' },
+        { v: 'git', label: 'Git commands' }, { v: 'ascii', label: 'ASCII table' },
+      ] },
+    ],
+    async run({ opts }) {
+      const body = E.referenceText(opts.kind);
+      const names = { status: 'http-status.txt', headers: 'http-headers.txt', mime: 'file-types.txt', git: 'git-commands.txt', ascii: 'ascii-table.txt' };
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out(names[opts.kind] || 'reference.txt', blob, body.trim().split('\n').length + ' lines · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'playground', cat: 'dev', name: 'Try a bit of HTML, CSS and JavaScript', nameBn: 'HTML, CSS, JS চালিয়ে দেখুন', nameHi: 'HTML, CSS और JavaScript आज़माएँ',
+    desc: 'Type a page and see it run straight away in a sealed box. Nothing leaves your browser and nothing on your device is touched.',
+    descBn: 'পেজ লিখুন, সাথে সাথে বন্ধ বাক্সে চালতে দেখুন। কিছুই ব্রাউজার ছাড়ে না।',
+    descHi: 'पेज लिखें, तुरंत बंद डिब्बे में चलता देखें। कुछ भी ब्राउज़र से बाहर नहीं जाता।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Your HTML, CSS and JavaScript',
+    textPlaceholder: '<h1>Hello</h1>\n<script>document.querySelector("h1").textContent = "Hello " + new Date().getFullYear()</script>',
+    fields: [],
+    live: (text) => {
+      if (!text.trim()) return [{ label: 'Preview', value: '<p class="fine">Type a little HTML above and it runs here.</p>', html: true }];
+      const doc = '<!doctype html><meta charset="utf-8"><style>body{font:14px system-ui,sans-serif;margin:10px;color:#1c2024}</style>' + text;
+      const safe = doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      return [{ label: 'Preview', value: '<iframe class="playframe" sandbox="allow-scripts allow-forms" srcdoc="' + safe + '"></iframe>', html: true }];
+    },
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type a little HTML first.');
+      const doc = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Playground page</title>\n<style>\nbody{font:16px/1.5 system-ui,sans-serif;margin:2rem;color:#1c2024}\n</style>\n</head>\n<body>\n' + src + '\n</body>\n</html>\n';
+      const blob = E.toBlob(new TextEncoder().encode(doc), 'text/html');
+      return [out('playground.html', blob, 'ready to open in a browser · ' + E.fmtKB(blob.size))];
+    },
+  },
+
   /* ---------------- DESIGN (B4) ---------------- */
   {
     slug: 'color-info', cat: 'design', name: 'Colour values', nameBn: 'রঙের মান', nameHi: 'रंग के मान',

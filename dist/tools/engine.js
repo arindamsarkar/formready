@@ -3117,6 +3117,279 @@ export const REGEX_REFERENCE = [
   ['(?<=abc)', 'a lookbehind: what comes before must match'],
 ];
 
+/* ---------- addresses, permissions and reference sheets (B12) ---------- */
+
+const ipParts = (ip) => {
+  const parts = String(ip || '').trim().split('.');
+  if (parts.length !== 4) throw new Error('An IPv4 address has four numbers, like 192.168.1.10');
+  return parts.map((p) => {
+    if (!/^\d{1,3}$/.test(p)) throw new Error('"' + p + '" is not a number between 0 and 255.');
+    const n = Number(p);
+    if (n > 255) throw new Error('"' + p + '" is bigger than 255.');
+    return n;
+  });
+};
+
+const ipToInt = (ip) => ipParts(ip).reduce((acc, n) => (acc * 256) + n, 0);
+const intToIp = (n) => [24, 16, 8, 0].map((shift) => Math.floor(n / Math.pow(2, shift)) % 256).join('.');
+
+export function explainIpv4(ip) {
+  const parts = ipParts(ip);
+  const value = ipToInt(ip);
+  const isPrivate = /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  const isLoop = /^127\./.test(ip);
+  return [
+    ['Address', parts.join('.')],
+    ['Binary', parts.map((n) => n.toString(2).padStart(8, '0')).join('.')],
+    ['Hex', parts.map((n) => '0x' + n.toString(16).padStart(2, '0')).join('.')],
+    ['As one number', String(value)],
+    ['Range', isLoop ? 'this computer only' : isPrivate ? 'private network' : 'public address'],
+  ];
+}
+
+export function subnetInfo(cidr) {
+  const raw = String(cidr || '').trim();
+  const [ip, prefixRaw] = raw.split('/');
+  if (prefixRaw === undefined) throw new Error('Add the prefix length after a slash, like 192.168.1.10/24');
+  const prefix = Number(prefixRaw);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) throw new Error('The prefix after the slash goes from 0 to 32.');
+  const maskInt = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const netInt = (ipToInt(ip) & maskInt) >>> 0; // keep it unsigned, bit maths goes negative above 2^31
+  const broadcast = (netInt | (~maskInt >>> 0)) >>> 0;
+  const size = Math.pow(2, 32 - prefix);
+  const usable = prefix >= 31 ? size : size - 2;
+  return {
+    cidr: intToIp(netInt) + '/' + prefix,
+    mask: intToIp(maskInt),
+    wildcard: intToIp(~maskInt >>> 0),
+    network: intToIp(netInt),
+    broadcast: intToIp(broadcast),
+    first: intToIp(prefix >= 31 ? netInt : netInt + 1),
+    last: intToIp(prefix >= 31 ? broadcast : broadcast - 1),
+    hosts: usable,
+    prefix,
+    rows: [
+      ['Network', intToIp(netInt)],
+      ['Broadcast', intToIp(broadcast)],
+      ['Subnet mask', intToIp(maskInt)],
+      ['Wildcard', intToIp(~maskInt >>> 0)],
+      ['First usable', intToIp(prefix >= 31 ? netInt : netInt + 1)],
+      ['Last usable', intToIp(prefix >= 31 ? broadcast : broadcast - 1)],
+      ['Usable addresses', String(usable)],
+      ['Prefix', '/' + prefix],
+    ],
+  };
+}
+
+export function rangeToCidrs(start, end) {
+  let a = ipToInt(start), b = ipToInt(end);
+  if (a > b) { const t = a; a = b; b = t; }
+  const out = [];
+  while (a <= b && out.length < 256) {
+    let prefix = 32;
+    while (prefix > 0) {
+      const size = Math.pow(2, 32 - (prefix - 1));
+      if (a % size !== 0) break;
+      if (a + size - 1 > b) break;
+      prefix--;
+    }
+    out.push(intToIp(a) + '/' + prefix);
+    a += Math.pow(2, 32 - prefix);
+  }
+  return out;
+}
+
+export function splitSubnets(cidr, newPrefix) {
+  const info = subnetInfo(cidr);
+  const target = Number(newPrefix);
+  if (!Number.isInteger(target) || target <= info.prefix || target > 32) {
+    throw new Error('The new prefix has to be bigger than ' + info.prefix + ' and no more than 32.');
+  }
+  const count = Math.pow(2, target - info.prefix);
+  if (count > 256) throw new Error('That would be ' + count + ' subnets. Pick a smaller jump, up to 256.');
+  const size = Math.pow(2, 32 - target);
+  const base = ipToInt(info.network);
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const net = base + i * size;
+    out.push(intToIp(net) + '/' + target + '  (' + intToIp(net) + ' to ' + intToIp(net + size - 1) + ')');
+  }
+  return out;
+}
+
+export function ipv6Expand(ip) {
+  const raw = String(ip || '').trim().toLowerCase();
+  if (!raw.includes(':')) throw new Error('That is not an IPv6 address.');
+  const halves = raw.split('::');
+  if (halves.length > 2) throw new Error('An IPv6 address has only one :: in it.');
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length > 1 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && left.length !== 8) throw new Error('A full IPv6 address has eight groups.');
+  const groups = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+  return groups.map((g) => {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) throw new Error('"' + g + '" is not a group of hex digits.');
+    return g.padStart(4, '0');
+  }).join(':');
+}
+
+export function ipv6Compress(ip) {
+  const full = ipv6Expand(ip).split(':').map((g) => g.replace(/^0+/, '') || '0');
+  let bestAt = -1, bestLen = 0;
+  for (let i = 0; i < full.length; i++) {
+    if (full[i] !== '0') continue;
+    let j = i;
+    while (j < full.length && full[j] === '0') j++;
+    if (j - i > bestLen) { bestLen = j - i; bestAt = i; }
+    i = j - 1;
+  }
+  if (bestLen < 2) return full.join(':');
+  return full.slice(0, bestAt).join(':') + '::' + full.slice(bestAt + bestLen).join(':');
+}
+
+const BIT_VALUE = { r: 4, w: 2, x: 1 };
+
+function describePerms(sets) {
+  const names = ['owner', 'group', 'everyone else'];
+  return sets.map((s, i) => {
+    const can = [];
+    if (s[0] === 'r') can.push('read');
+    if (s[1] === 'w') can.push('write');
+    if (s[2] === 'x') can.push('run');
+    return names[i] + ' can ' + (can.length ? can.join(', ') : 'do nothing');
+  }).join('\n');
+}
+
+export function chmodParse(input) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) throw new Error('Type permissions like 755 or rwxr-xr-x.');
+  if (/^[0-7]{3,4}$/.test(raw)) {
+    const digits = raw.padStart(4, '0');
+    const special = Number(digits[0]);
+    const sets = digits.slice(1).split('').map((d) => {
+      const n = Number(d);
+      return (n & 4 ? 'r' : '-') + (n & 2 ? 'w' : '-') + (n & 1 ? 'x' : '-');
+    });
+    const symbolic = sets.map((s, i) => {
+      const bit = i === 0 ? 4 : i === 1 ? 2 : 1;
+      const set = (special & bit) !== 0;
+      if (i === 2) return s[0] + s[1] + (set ? (s[2] === 'x' ? 't' : 'T') : s[2]);
+      return s[0] + s[1] + (set ? (s[2] === 'x' ? 's' : 'S') : s[2]);
+    }).join('');
+    const bits = [];
+    if (special & 4) bits.push('setuid');
+    if (special & 2) bits.push('setgid');
+    if (special & 1) bits.push('sticky');
+    return { octal: special ? digits : digits.slice(1), symbolic, special: bits.length ? bits.join(', ') : 'none', explain: describePerms(sets) };
+  }
+  if (/^[rwxstST-]{9}$/.test(raw)) {
+    const sets = [raw.slice(0, 3), raw.slice(3, 6), raw.slice(6, 9)];
+    const octal = sets.map((set) => {
+      const v = (BIT_VALUE[set[0]] || 0) + (BIT_VALUE[set[1]] || 0) + (BIT_VALUE[set[2]] || 0);
+      return String(v + (set[2] === 's' || set[2] === 't' ? 1 : 0));
+    }).join('');
+    const bits = [];
+    if (/[sS]/.test(sets[0])) bits.push('setuid');
+    if (/[sS]/.test(sets[1])) bits.push('setgid');
+    if (/[tT]/.test(sets[2])) bits.push('sticky');
+    const specialDigit = (/[sS]/.test(sets[0]) ? 4 : 0) + (/[sS]/.test(sets[1]) ? 2 : 0) + (/[tT]/.test(sets[2]) ? 1 : 0);
+    return {
+      octal: specialDigit ? String(specialDigit) + octal : octal,
+      symbolic: raw,
+      special: bits.length ? bits.join(', ') : 'none',
+      explain: describePerms(sets.map((s) => s.replace(/[sStT]/g, (c) => (c === c.toLowerCase() ? 'x' : '-')))),
+    };
+  }
+  throw new Error('Use three or four octal digits (755) or nine letters (rwxr-xr-x).');
+}
+
+export const HTTP_STATUS = [
+  [100, 'Continue', 'the client should carry on with the request'],
+  [200, 'OK', 'the request worked'],
+  [201, 'Created', 'something new was made'],
+  [204, 'No Content', 'it worked and there is nothing to send back'],
+  [301, 'Moved Permanently', 'the address has changed for good'],
+  [302, 'Found', 'a temporary redirect'],
+  [304, 'Not Modified', 'use the copy you already have'],
+  [400, 'Bad Request', 'the request was malformed'],
+  [401, 'Unauthorized', 'who you are is not known or the token is wrong'],
+  [403, 'Forbidden', 'we know who you are, and you may not do this'],
+  [404, 'Not Found', 'no such page or record'],
+  [405, 'Method Not Allowed', 'that method is not supported here'],
+  [408, 'Request Timeout', 'the client took too long'],
+  [409, 'Conflict', 'it clashes with the current state'],
+  [413, 'Payload Too Large', 'the upload is too big'],
+  [415, 'Unsupported Media Type', 'that file or body type is not accepted'],
+  [422, 'Unprocessable Content', 'it parsed, but the values are wrong'],
+  [429, 'Too Many Requests', 'slow down, rate limited'],
+  [500, 'Internal Server Error', 'the server broke'],
+  [502, 'Bad Gateway', 'an upstream service answered badly'],
+  [503, 'Service Unavailable', 'down or overloaded for now'],
+  [504, 'Gateway Timeout', 'an upstream service did not answer in time'],
+];
+
+export const HTTP_HEADERS = [
+  ['Accept', 'request', 'which response types the client will take'],
+  ['Authorization', 'request', 'the token or key proving who is calling'],
+  ['Cache-Control', 'both', 'how long a response may be kept'],
+  ['Content-Type', 'both', 'what the body is, for example application/json'],
+  ['Content-Length', 'both', 'size of the body in bytes'],
+  ['Cookie', 'request', 'cookies sent to the server'],
+  ['Set-Cookie', 'response', 'cookies the server wants stored'],
+  ['ETag', 'response', 'a fingerprint of this version of the resource'],
+  ['Location', 'response', 'where to go next, used with redirects and 201'],
+  ['Origin', 'request', 'which site the call came from, used by CORS'],
+  ['Referer', 'request', 'the page that led here'],
+  ['User-Agent', 'request', 'the browser or client name'],
+  ['X-Forwarded-For', 'request', 'the original address behind a proxy'],
+  ['Retry-After', 'response', 'how long to wait before trying again'],
+];
+
+export const MIME_TYPES = [
+  ['json', 'application/json'], ['pdf', 'application/pdf'], ['zip', 'application/zip'],
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['gif', 'image/gif'], ['svg', 'image/svg+xml'],
+  ['webp', 'image/webp'], ['mp3', 'audio/mpeg'], ['mp4', 'video/mp4'], ['csv', 'text/csv'],
+  ['txt', 'text/plain'], ['html', 'text/html'], ['css', 'text/css'], ['js', 'text/javascript'],
+  ['xml', 'application/xml'], ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['woff2', 'font/woff2'], ['form', 'application/x-www-form-urlencoded'],
+];
+
+export const GIT_COMMANDS = [
+  ['git status', 'what has changed and what is staged'],
+  ['git diff', 'the exact lines you changed'],
+  ['git add -p', 'choose changes hunk by hunk'],
+  ['git commit -m "message"', 'save the staged changes'],
+  ['git log --oneline -10', 'the last ten commits, one line each'],
+  ['git switch -c branch', 'make a new branch and go to it'],
+  ['git switch main', 'go back to main'],
+  ['git pull --rebase', 'bring in remote work and put yours on top'],
+  ['git push -u origin branch', 'send a branch up for the first time'],
+  ['git restore file', 'throw away local changes to a file'],
+  ['git reset --soft HEAD~1', 'undo the last commit, keep the changes'],
+  ['git stash', 'put work aside for a moment'],
+  ['git stash pop', 'bring stashed work back'],
+  ['git remote -v', 'which remotes are set up'],
+  ['git blame file', 'who last touched each line'],
+];
+
+export function asciiTable() {
+  const rows = [];
+  for (let i = 0; i < 128; i++) {
+    const ch = i < 32 || i === 127 ? (i === 127 ? 'DEL' : 'control') : String.fromCharCode(i);
+    rows.push([String(i), i.toString(16).toUpperCase().padStart(2, '0'), i.toString(8).padStart(3, '0'), i.toString(2).padStart(8, '0'), ch]);
+  }
+  return rows;
+}
+
+export function referenceText(kind) {
+  if (kind === 'status') return HTTP_STATUS.map(([c, n, d]) => c + '  ' + n + '  - ' + d).join('\n') + '\n';
+  if (kind === 'headers') return HTTP_HEADERS.map(([n, s, d]) => n.padEnd(18) + s.padEnd(9) + d).join('\n') + '\n';
+  if (kind === 'mime') return MIME_TYPES.map(([e, m]) => '.' + e.padEnd(8) + m).join('\n') + '\n';
+  if (kind === 'git') return GIT_COMMANDS.map(([c, d]) => c.padEnd(32) + d).join('\n') + '\n';
+  return asciiTable().map((r) => r[0].padStart(3) + '  ' + r[1] + '  ' + r[2] + '  ' + r[3] + '  ' + r[4]).join('\n') + '\n';
+}
+
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {
   return files.map((f, i) => {
     const n = String(start + i).padStart(pad, '0');

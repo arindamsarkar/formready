@@ -1187,6 +1187,77 @@ await test('regex split and escape behave', async () => {
   return 'split into 3 parts, escape correct, reference has ' + E.REGEX_REFERENCE.length + ' entries';
 });
 
+
+await test('subnet numbers match the known values', async () => {
+  const s = E.subnetInfo('192.168.1.10/24');
+  if (s.network !== '192.168.1.0' || s.broadcast !== '192.168.1.255') throw new Error('network/broadcast: ' + JSON.stringify(s.rows));
+  if (s.mask !== '255.255.255.0' || s.wildcard !== '0.0.0.255') throw new Error('mask: ' + s.mask + ' ' + s.wildcard);
+  if (s.first !== '192.168.1.1' || s.last !== '192.168.1.254' || s.hosts !== 254) throw new Error('range: ' + s.first + '-' + s.last + ' hosts ' + s.hosts);
+  const small = E.subnetInfo('10.0.0.5/30');
+  if (small.hosts !== 2 || small.network !== '10.0.0.4' || small.last !== '10.0.0.6') throw new Error('slash 30: ' + JSON.stringify(small.rows));
+  const point = E.subnetInfo('10.0.0.1/32');
+  if (point.hosts !== 1) throw new Error('slash 32 hosts ' + point.hosts);
+  let threw = false;
+  try { E.subnetInfo('192.168.1.10'); } catch { threw = true; }
+  if (!threw) throw new Error('missing prefix was accepted');
+  return 'slash 24, 30 and 32 all correct';
+});
+
+await test('ranges turn into the fewest blocks', async () => {
+  const blocks = E.rangeToCidrs('192.168.1.0', '192.168.1.255');
+  if (blocks.join(',') !== '192.168.1.0/24') throw new Error('whole block: ' + blocks);
+  const two = E.rangeToCidrs('10.0.0.0', '10.0.0.1');
+  if (two.join(',') !== '10.0.0.0/31') throw new Error('pair: ' + two);
+  const odd = E.rangeToCidrs('10.0.0.1', '10.0.0.6');
+  if (odd.join(',') !== '10.0.0.1/32,10.0.0.2/31,10.0.0.4/31,10.0.0.6/32') throw new Error('odd range: ' + odd);
+  return 'one block, one /31 and a four block range';
+});
+
+await test('a block splits into subnets', async () => {
+  const list = E.splitSubnets('192.168.1.0/24', 26);
+  if (list.length !== 4) throw new Error('count ' + list.length);
+  if (!list[0].startsWith('192.168.1.0/26')) throw new Error('first ' + list[0]);
+  if (!list[3].startsWith('192.168.1.192/26')) throw new Error('last ' + list[3]);
+  let threw = false;
+  try { E.splitSubnets('192.168.1.0/24', 20); } catch { threw = true; }
+  if (!threw) throw new Error('smaller prefix was accepted');
+  return '4 subnets from /24 to /26, bad jump refused';
+});
+
+await test('ipv6 addresses expand and compress', async () => {
+  const full = E.ipv6Expand('2001:db8::1');
+  if (full !== '2001:0db8:0000:0000:0000:0000:0000:0001') throw new Error('expand: ' + full);
+  if (E.ipv6Compress('2001:0db8:0000:0000:0000:0000:0000:0001') !== '2001:db8::1') throw new Error('compress: ' + E.ipv6Compress('2001:0db8:0000:0000:0000:0000:0000:0001'));
+  if (E.ipv6Compress('fe80:0000:0000:0000:0202:b3ff:fe1e:8329') !== 'fe80::202:b3ff:fe1e:8329') throw new Error('mixed: ' + E.ipv6Compress('fe80:0000:0000:0000:0202:b3ff:fe1e:8329'));
+  let threw = false;
+  try { E.ipv6Expand('2001::db8::1'); } catch { threw = true; }
+  if (!threw) throw new Error('double :: was accepted');
+  return 'expanded, compressed and a bad address refused';
+});
+
+await test('permissions read both ways', async () => {
+  const a = E.chmodParse('755');
+  if (a.symbolic !== 'rwxr-xr-x' || !a.explain.includes('owner can read, write, run')) throw new Error('755: ' + JSON.stringify(a));
+  const b = E.chmodParse('rw-r--r--');
+  if (b.octal !== '644') throw new Error('644: ' + JSON.stringify(b));
+  const c = E.chmodParse('4755');
+  if (c.symbolic !== 'rwsr-xr-x' || !c.special.includes('setuid')) throw new Error('4755: ' + JSON.stringify(c));
+  let threw = false;
+  try { E.chmodParse('999'); } catch { threw = true; }
+  if (!threw) throw new Error('999 was accepted');
+  return '755, 644 and 4755 correct, bad input refused';
+});
+
+await test('reference sheets have their rows', async () => {
+  if (E.referenceText('status').split('\n').length < 20) throw new Error('status sheet too short');
+  if (!E.referenceText('headers').includes('Authorization')) throw new Error('headers missing Authorization');
+  if (!E.referenceText('mime').includes('application/json')) throw new Error('mime missing json');
+  if (!E.referenceText('git').includes('git stash')) throw new Error('git sheet missing stash');
+  const ascii = E.asciiTable();
+  if (ascii.length !== 128 || ascii[65][4] !== 'A') throw new Error('ascii table wrong at 65');
+  return 'status, headers, types, git and the ASCII table all there';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
