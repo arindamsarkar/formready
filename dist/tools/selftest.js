@@ -2411,6 +2411,42 @@ await test('the post limit table counts what is left', async () => {
   return '100 fits with 180 to spare, 300 is 20 over for X and fits LinkedIn';
 });
 
+await test('a file that is a copy of another is spotted', async () => {
+  const files = [
+    new File(['same'], 'a.txt', { type: 'text/plain' }),
+    new File(['same'], 'b.txt', { type: 'text/plain' }),
+    new File(['other'], 'c.txt', { type: 'text/plain' }),
+  ];
+  const rows = await E.hashAll(files);
+  if (rows.length !== 3) throw new Error('hashed ' + rows.length + ' files');
+  const g = E.groupDuplicates(rows);
+  if (g.groups.length !== 1) throw new Error('found ' + g.groups.length + ' sets');
+  if (g.groups[0].rows.length !== 2) throw new Error('the set has ' + g.groups[0].rows.length + ' files');
+  if (g.copies !== 1 || g.wasted !== 4) throw new Error('copies ' + g.copies + ', wasted ' + g.wasted);
+  if (g.unique !== 2) throw new Error('unique came out at ' + g.unique);
+  const report = E.duplicateReport(g);
+  if (!report.includes('a.txt') || !report.includes('b.txt') || report.includes('c.txt')) throw new Error('the report named the wrong files');
+  return 'one set of two, ' + g.wasted + ' bytes of copies, ' + g.unique + ' distinct files';
+});
+
+await test('a file cut into parts joins back exactly', async () => {
+  const src = new Uint8Array(2500);
+  for (let i = 0; i < src.length; i++) src[i] = i % 251;
+  const parts = E.splitBytes(src, { partSize: 1024 });
+  if (parts.length !== 3) throw new Error('made ' + parts.length + ' parts');
+  if (parts[0].bytes.length !== 1024 || parts[2].bytes.length !== 452) throw new Error('the parts came out as ' + parts.map((p) => p.bytes.length).join(', '));
+  const back = E.joinBytes(parts.map((p) => p.bytes));
+  if (back.length !== src.length) throw new Error('joined length is ' + back.length);
+  for (let i = 0; i < src.length; i++) if (back[i] !== src[i]) throw new Error('byte ' + i + ' changed');
+  return '2500 bytes into 1024, 1024 and 452, joined back byte for byte';
+});
+
+await test('the parts come back in number order', async () => {
+  const order = E.partOrder(['scan.pdf.part10', 'scan.pdf.part2', 'scan.pdf.part1']);
+  if (order.join(',') !== 'scan.pdf.part1,scan.pdf.part2,scan.pdf.part10') throw new Error('the order came out as ' + order.join(', '));
+  return order.join(' then ');
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

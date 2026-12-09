@@ -6163,3 +6163,86 @@ export function postLimits(text) {
     left: Math.max(0, p.limit - chars),
   }));
 }
+
+/* ---------------- File helpers: copies, splitting, joining (B25) ---------------- */
+
+export async function hashAll(files, algo = 'SHA-256', onStep) {
+  const rows = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (onStep) onStep('Reading ' + f.name);
+    const hex = await hashFile(f, algo);
+    rows.push({ index: i, name: f.name, size: f.size, hex, file: f });
+  }
+  return rows;
+}
+
+export function groupDuplicates(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const key = r.hex + ':' + r.size;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(r);
+  }
+  const groups = [];
+  let wasted = 0;
+  let copies = 0;
+  for (const list of by.values()) {
+    if (list.length < 2) continue;
+    groups.push({ hex: list[0].hex, size: list[0].size, rows: list });
+    wasted += list[0].size * (list.length - 1);
+    copies += list.length - 1;
+  }
+  groups.sort((a, b) => b.size * (b.rows.length - 1) - a.size * (a.rows.length - 1));
+  return { groups, wasted, copies, total: rows.length, unique: rows.length - copies };
+}
+
+export function duplicateReport(g) {
+  const lines = [
+    'Files looked at: ' + g.total,
+    'Files that are copies of another file here: ' + g.copies,
+    'Space those copies take: ' + fmtKB(g.wasted),
+    '',
+  ];
+  if (!g.groups.length) {
+    lines.push('No two files here are the same.');
+    return lines.join('\n') + '\n';
+  }
+  g.groups.forEach((grp, i) => {
+    lines.push('Set ' + (i + 1) + ': ' + grp.rows.length + ' copies of one file, ' + fmtKB(grp.size) + ' each');
+    grp.rows.forEach((r, j) => lines.push('  ' + r.name + (j === 0 ? '   (first one, kept)' : '')));
+    lines.push('  fingerprint: ' + grp.hex);
+    lines.push('');
+  });
+  return lines.join('\n') + '\n';
+}
+
+export function splitBytes(bytes, { partSize = 5 * 1024 * 1024 } = {}) {
+  const size = Math.max(1024, Math.floor(Number(partSize) || 5 * 1024 * 1024));
+  const parts = [];
+  let index = 1;
+  for (let off = 0; off < bytes.length; off += size) {
+    parts.push({ index: index++, bytes: bytes.subarray(off, Math.min(bytes.length, off + size)) });
+  }
+  if (!parts.length) parts.push({ index: 1, bytes: bytes.subarray(0, 0) });
+  return parts;
+}
+
+export function joinBytes(parts) {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+export function partOrder(names) {
+  const num = (n) => {
+    const m = String(n).match(/(\d+)(?!.*\d)/);
+    return m ? parseInt(m[1], 10) : 0;
+  };
+  return [...names].sort((a, b) => num(a) - num(b));
+}

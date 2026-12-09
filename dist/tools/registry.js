@@ -3359,6 +3359,89 @@ export const tools = [
     },
   },
 
+  {
+    slug: 'find-duplicates', cat: 'files', name: 'Find files that are copies', nameBn: 'একই ফাইল খুঁজুন', nameHi: 'एक जैसी फ़ाइलें खोजें',
+    desc: 'Drop a pile of files and see which ones are exact copies of each other, how much space they waste, and get one copy of each.',
+    descBn: 'অনেক ফাইল দিন, দেখুন কোনগুলো হুবহু এক, কত জায়গা নষ্ট হচ্ছে, আর প্রতিটির একটা করে কপি নিন।',
+    descHi: 'ढेर सारी फ़ाइलें डालें, देखें कौन सी बिल्कुल एक जैसी हैं, कितनी जगह बर्बाद है, और हर एक की एक कॉपी लें।',
+    accept: '*/*', multiple: true,
+    fields: [],
+    warn: 'Files are compared by their SHA-256 fingerprint, so a copy that was opened and saved again with a different timestamp still matches, but a re-saved photo with new pixels does not.',
+    async run({ files, log }) {
+      if (!files.length) throw new Error('Add the files you want to compare.');
+      const rows = await E.hashAll(files, 'SHA-256', log);
+      const g = E.groupDuplicates(rows);
+      const report = E.duplicateReport(g);
+      const res = [out('duplicates.txt', E.toBlob(new TextEncoder().encode(report), 'text/plain'), g.groups.length + (g.groups.length === 1 ? ' set' : ' sets') + ' · ' + E.fmtKB(g.wasted) + ' of copies')];
+      if (g.groups.length) {
+        const drop = new Set();
+        for (const grp of g.groups) for (const r of grp.rows.slice(1)) drop.add(r.index);
+        const entries = [];
+        for (const r of rows) if (!drop.has(r.index)) entries.push({ name: r.name, bytes: await E.toBytes(r.file) });
+        const zip = E.zipFiles(entries);
+        res.push(out('without-copies.zip', E.toBlob(zip, 'application/zip'), 'one copy of each · ' + entries.length + ' files · ' + E.fmtKB(zip.length)));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'split-file', cat: 'files', name: 'Split a big file or join it back', nameBn: 'বড় ফাইল ভাগ করুন বা জোড়া দিন', nameHi: 'बड़ी फ़ाइल बाँटें या जोड़ें',
+    desc: 'Cut a file into parts small enough to send, or put the parts back together into the one original file.',
+    descBn: 'পাঠানোর মতো ছোট ছোট ভাগে ফাইল কাটুন, বা ভাগগুলো জোড়া দিয়ে আবার এক ফাইল বানান।',
+    descHi: 'भेजने लायक छोटे हिस्सों में फ़ाइल काटें, या हिस्सों को जोड़कर फिर एक फ़ाइल बनाएँ।',
+    accept: '*/*', multiple: true,
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', wide: true, value: 'split', options: [
+        { v: 'split', label: 'Cut one file into parts' },
+        { v: 'join', label: 'Join the parts back into one file' },
+      ] },
+      { name: 'partMB', label: 'Size of each part (MB)', type: 'number', value: 5, showFor: ['split'] },
+      { name: 'joinedName', label: 'Name for the joined file', type: 'text', placeholder: 'photo.jpg', showFor: ['join'] },
+    ],
+    warn: 'Parts are numbered in their names and joined in that order, so keep the names as they come. Joining puts the bytes back exactly as they were, nothing is rebuilt or compressed.',
+    async run({ files, opts }) {
+      if (!files.length) throw new Error('Add the file first.');
+      const enc = (t) => E.toBlob(new TextEncoder().encode(t), 'text/plain');
+      if ((opts.mode || 'split') === 'join') {
+        if (files.length < 2) throw new Error('Add at least two parts to join.');
+        const order = E.partOrder(files.map((f) => f.name));
+        const byName = new Map(files.map((f) => [f.name, f]));
+        const pieces = [];
+        const lines = ['Joining ' + order.length + ' parts in this order:'];
+        for (const n of order) {
+          const f = byName.get(n);
+          const bytes = await E.toBytes(f);
+          pieces.push(bytes);
+          lines.push('  ' + n + '  ' + E.fmtKB(bytes.length));
+        }
+        const bytes = E.joinBytes(pieces);
+        const guess = E.baseName(order[0]).replace(/\.part\d+$/i, '').replace(/[-_.]part[-_.]?\d+$/i, '');
+        const name = (opts.joinedName || '').trim() || (guess && guess !== E.baseName(order[0]) ? guess : 'joined-file.bin');
+        lines.push('', 'Joined size: ' + E.fmtKB(bytes.length));
+        const ext = (name.match(/\.([^.]+)$/) || [])[1] || '';
+        const types = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', zip: 'application/zip', txt: 'text/plain', csv: 'text/csv', mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
+        return [
+          out(name, E.toBlob(bytes, types[ext.toLowerCase()] || 'application/octet-stream'), pieces.length + ' parts · ' + E.fmtKB(bytes.length)),
+          out('join-report.txt', enc(lines.join('\n') + '\n'), 'the order the parts were used'),
+        ];
+      }
+      const f = files[0];
+      const bytes = await E.toBytes(f);
+      const partSize = Math.max(0.001, Number(opts.partMB) || 5) * 1024 * 1024;
+      const parts = E.splitBytes(bytes, { partSize });
+      if (parts.length > 100) throw new Error('That would make ' + parts.length + ' parts. Use a larger part size.');
+      const entries = parts.map((p) => ({ name: f.name + '.part' + p.index, bytes: p.bytes }));
+      const zip = E.zipFiles(entries);
+      const lines = [f.name + ' is ' + E.fmtKB(bytes.length) + ', cut into ' + parts.length + (parts.length === 1 ? ' part' : ' parts') + ':', ''];
+      for (const p of parts) lines.push('  ' + f.name + '.part' + p.index + '  ' + E.fmtKB(p.bytes.length));
+      lines.push('', 'Join them back with the same tool, in this order.');
+      return [
+        out(E.baseName(f.name) + '-parts.zip', E.toBlob(zip, 'application/zip'), parts.length + (parts.length === 1 ? ' part' : ' parts') + ' · ' + E.fmtKB(zip.length)),
+        out(E.baseName(f.name) + '-parts.txt', enc(lines.join('\n') + '\n'), 'what each part holds'),
+      ];
+    },
+  },
+
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;
