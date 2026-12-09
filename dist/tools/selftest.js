@@ -1028,6 +1028,63 @@ await test('two texts compare line by line', async () => {
   return 'additions, removals and identical texts all read right';
 });
 
+
+await test('encode formats round trip', async () => {
+  const src = 'Notice 2026 - fee 1200.50 rupees';
+  const pairs = [
+    ['hex', E.hexEncode, E.hexDecode],
+    ['base32', E.b32Encode, E.b32Decode],
+    ['html', E.htmlEntities, E.htmlUnescape],
+    ['json', E.jsonEscape, E.jsonUnescape],
+    ['unicode', E.unicodeEscape, E.unicodeUnescape],
+    ['binary', E.binaryEncode, E.binaryDecode],
+    ['octal', E.octalEncode, E.octalDecode],
+    ['ascii', E.asciiCodes, E.asciiFromCodes],
+  ];
+  for (const [label, enc, dec] of pairs) {
+    const coded = enc(src);
+    const back = dec(coded);
+    if (back !== src) throw new Error(label + ' round trip gave ' + JSON.stringify(back));
+  }
+  if (E.hexEncode('A') !== '41') throw new Error('hex of A is ' + E.hexEncode('A'));
+  if (E.b32Encode('abc') !== 'MFRGG===') throw new Error('base32 of abc is ' + E.b32Encode('abc'));
+  if (E.rot13(E.rot13('Hello')) !== 'Hello' || E.rot13('Hello') !== 'Uryyb') throw new Error('rot13 wrong');
+  return '8 formats plus ROT13 all come back unchanged';
+});
+
+await test('non-English text survives encoding', async () => {
+  const src = 'হিন্দি: नमस्ते, emoji: 🎉';
+  if (E.hexDecode(E.hexEncode(src)) !== src) throw new Error('hex lost characters');
+  if (E.b32Decode(E.b32Encode(src)) !== src) throw new Error('base32 lost characters');
+  if (E.binaryDecode(E.binaryEncode(src)) !== src) throw new Error('binary lost characters');
+  if (E.htmlUnescape(E.htmlEntities(src)) !== src) throw new Error('entities lost characters');
+  if (E.unicodeUnescape(E.unicodeEscape(src)) !== src) throw new Error('unicode escapes lost characters');
+  return 'Bengali, Hindi and an emoji all survive five formats';
+});
+
+await test('morse goes both ways', async () => {
+  const coded = E.morseEncode('SOS help');
+  if (coded !== '... --- ... / .... . .-.. .--.') throw new Error('morse out: ' + coded);
+  if (E.morseDecode(coded) !== 'SOS HELP') throw new Error('morse back: ' + E.morseDecode(coded));
+  return 'SOS HELP both ways';
+});
+
+await test('links get cleaned and taken apart', async () => {
+  const dirty = 'https://example.com/notice?id=42&utm_source=whatsapp&utm_medium=chat&fbclid=abc123&page=2#top';
+  const cleaned = E.urlClean(dirty);
+  if (cleaned.url.includes('utm_source') || cleaned.url.includes('fbclid')) throw new Error('tracking kept: ' + cleaned.url);
+  if (!cleaned.url.includes('id=42') || !cleaned.url.includes('page=2')) throw new Error('real parameters lost: ' + cleaned.url);
+  if (cleaned.removed.length !== 3) throw new Error('removed list ' + cleaned.removed);
+  const parts = E.urlParse(dirty);
+  if (parts.rows[1][1] !== 'example.com') throw new Error('host wrong: ' + parts.rows[1][1]);
+  if (parts.params.length !== 5) throw new Error('params ' + parts.params.length);
+  if (!parts.text.includes('utm_source = whatsapp')) throw new Error('parameter list missing');
+  let threw = false;
+  try { E.urlParse('not a link'); } catch { threw = true; }
+  if (!threw) throw new Error('bad link did not raise a message');
+  return '3 tracking parameters removed, 5 read back, bad link refused';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

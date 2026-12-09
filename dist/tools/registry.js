@@ -1640,11 +1640,69 @@ export const tools = [
     descBn: 'URL-এর জন্য লেখা এনকোড বা ডিকোড করুন।',
     descHi: 'URL के लिए टेक्स्ट एनकोड या डिकोड करें।',
     accept: '', multiple: false, noFiles: true, textInput: 'Text or link',
-    fields: [{ name: 'dir', label: 'Direction', type: 'select', value: 'encode', options: [{ v: 'encode', label: 'Encode' }, { v: 'decode', label: 'Decode' }] }],
+    textPlaceholder: 'text to encode, or a full link to clean or take apart',
+    fields: [{ name: 'dir', label: 'What to do', type: 'select', value: 'encode', options: [
+      { v: 'encode', label: 'Encode text for a link' }, { v: 'decode', label: 'Decode a link back to text' },
+      { v: 'clean', label: 'Remove tracking from a link' }, { v: 'parse', label: 'Take a link apart' },
+    ] }],
     async run({ opts }) {
-      const res = opts.dir === 'encode' ? encodeURIComponent(opts.text || '') : decodeURIComponent(opts.text || '');
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type some text or paste a link first.');
+      if (opts.dir === 'clean') {
+        const res = E.urlClean(src);
+        const blob = E.toBlob(new TextEncoder().encode(res.text), 'text/plain');
+        return [out('clean-link.txt', blob, (res.removed.length ? res.removed.length + ' tracking parameter(s) removed' : 'nothing to remove') + ' · ' + E.fmtKB(blob.size))];
+      }
+      if (opts.dir === 'parse') {
+        const res = E.urlParse(src);
+        const blob = E.toBlob(new TextEncoder().encode(res.text), 'text/plain');
+        return [out('link-parts.txt', blob, res.rows[1][1] + ' · ' + res.params.length + ' parameter(s) · ' + E.fmtKB(blob.size))];
+      }
+      const res = opts.dir === 'encode' ? encodeURIComponent(src) : decodeURIComponent(src);
       const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
       return [out('url-text.txt', blob, res.slice(0, 60))];
+    },
+  },
+
+  {
+    slug: 'encode-decode', cat: 'dev', name: 'Encode and decode text', nameBn: 'লেখা এনকোড ও ডিকোড', nameHi: 'टेक्स्ट एनकोड और डिकोड',
+    desc: 'Ten formats in one place: base32, hex, HTML entities, JSON escapes, unicode escapes, ROT13, morse, binary, octal and character codes. Each one goes both ways.',
+    descBn: 'এক জায়গায় দশ ফরম্যাট: base32, hex, HTML এন্টিটি, JSON এস্কেপ, ইউনিকোড, ROT13, মোর্স, বাইনারি, অক্টাল, ক্যারেক্টার কোড। দুদিকেই চলে।',
+    descHi: 'एक जगह दस फ़ॉर्मैट: base32, hex, HTML एंटिटी, JSON एस्केप, यूनिकोड, ROT13, मोर्स, बाइनरी, ऑक्टल, कैरेक्टर कोड। दोनों तरफ़ चलते हैं।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'paste the text to encode, or the code to decode',
+    fields: [
+      { name: 'codec', label: 'Format', type: 'select', value: 'hex', options: [
+        { v: 'hex', label: 'Hex' }, { v: 'base32', label: 'Base32' }, { v: 'html', label: 'HTML entities' },
+        { v: 'json', label: 'JSON escapes' }, { v: 'unicode', label: 'Unicode escapes' }, { v: 'rot13', label: 'ROT13' },
+        { v: 'morse', label: 'Morse code' }, { v: 'binary', label: 'Binary' }, { v: 'octal', label: 'Octal' },
+        { v: 'ascii', label: 'Character codes' },
+      ] },
+      { name: 'dir', label: 'Direction', type: 'select', value: 'encode', options: [
+        { v: 'encode', label: 'Text into code' }, { v: 'decode', label: 'Code back into text' },
+      ] },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.length) throw new Error('Type or paste something first.');
+      const enc = opts.dir !== 'decode';
+      const map = {
+        hex: [E.hexEncode, E.hexDecode, 'hex.txt'],
+        base32: [E.b32Encode, E.b32Decode, 'base32.txt'],
+        html: [E.htmlEntities, E.htmlUnescape, 'entities.txt'],
+        json: [E.jsonEscape, E.jsonUnescape, 'json-escaped.txt'],
+        unicode: [E.unicodeEscape, E.unicodeUnescape, 'unicode-escaped.txt'],
+        rot13: [E.rot13, E.rot13, 'rot13.txt'],
+        morse: [E.morseEncode, E.morseDecode, 'morse.txt'],
+        binary: [E.binaryEncode, E.binaryDecode, 'binary.txt'],
+        octal: [E.octalEncode, E.octalDecode, 'octal.txt'],
+        ascii: [E.asciiCodes, E.asciiFromCodes, 'codes.txt'],
+      };
+      const [encodeFn, decodeFn, name] = map[opts.codec] || map.hex;
+      const res = enc ? encodeFn(src) : decodeFn(src);
+      if (!res.length) throw new Error('Nothing came out. Check the code you pasted.');
+      const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
+      return [out(name, blob, (enc ? 'encoded' : 'decoded') + ' · ' + res.length + ' characters · ' + E.fmtKB(blob.size))];
     },
   },
 

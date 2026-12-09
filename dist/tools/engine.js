@@ -2547,6 +2547,196 @@ export function diffReport(rows) {
   return head + '\n' + body + '\n';
 }
 
+/* ---------- encode and decode (B9) ---------- */
+
+const utf8 = (s) => new TextEncoder().encode(String(s == null ? '' : s));
+const fromUtf8 = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
+
+export function b32Encode(text) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bytes = utf8(text);
+  let bits = 0, value = 0, out = '';
+  for (const b of bytes) {
+    value = (value << 8) | b; bits += 8;
+    while (bits >= 5) { out += alphabet[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
+  while (out.length % 8) out += '=';
+  return out;
+}
+
+export function b32Decode(text) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  const bytes = [];
+  let bits = 0, value = 0;
+  for (const ch of clean) {
+    value = (value << 5) | alphabet.indexOf(ch); bits += 5;
+    if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return fromUtf8(bytes);
+}
+
+export function hexEncode(text) {
+  return [...utf8(text)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function hexDecode(text) {
+  const clean = String(text || '').replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length % 2) throw new Error('Hex needs an even number of digits.');
+  const bytes = [];
+  for (let i = 0; i < clean.length; i += 2) bytes.push(parseInt(clean.slice(i, i + 2), 16));
+  return fromUtf8(bytes);
+}
+
+export function htmlEntities(text) {
+  // walk by whole characters so an emoji becomes one entity instead of two broken halves
+  let out = '';
+  for (const c of String(text == null ? '' : text)) {
+    const cp = c.codePointAt(0);
+    if (c === '&') out += '&amp;';
+    else if (c === '<') out += '&lt;';
+    else if (c === '>') out += '&gt;';
+    else if (c === '"') out += '&quot;';
+    else if (c === "'") out += '&#39;';
+    else if (cp > 0x7e) out += '&#' + cp + ';';
+    else out += c;
+  }
+  return out;
+}
+
+export function htmlUnescape(text) {
+  const doc = new DOMParser().parseFromString('<body>' + String(text == null ? '' : text) + '</body>', 'text/html');
+  return doc.body.textContent;
+}
+
+export function jsonEscape(text) {
+  return JSON.stringify(String(text == null ? '' : text)).slice(1, -1);
+}
+
+export function jsonUnescape(text) {
+  const raw = String(text == null ? '' : text).trim();
+  const body = raw.startsWith('"') && raw.endsWith('"') ? raw : '"' + raw.replace(/\\?"/g, '\\"') + '"';
+  try { return JSON.parse(body); } catch { throw new Error('That does not look like an escaped JSON string.'); }
+}
+
+export function unicodeEscape(text) {
+  return [...String(text == null ? '' : text)].map((c) => {
+    const cp = c.codePointAt(0);
+    if (cp > 0xffff) {
+      const v = cp - 0x10000;
+      return '\\u' + (0xd800 + (v >> 10)).toString(16).padStart(4, '0') + '\\u' + (0xdc00 + (v & 0x3ff)).toString(16).padStart(4, '0');
+    }
+    return cp > 0x7e || cp < 0x20 ? '\\u' + cp.toString(16).padStart(4, '0') : c;
+  }).join('');
+}
+
+export function unicodeUnescape(text) {
+  return String(text == null ? '' : text)
+    .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+export function rot13(text) {
+  return String(text == null ? '' : text).replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+}
+
+const MORSE = {
+  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', J: '.---',
+  K: '-.-', L: '.-..', M: '--', N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.', S: '...', T: '-',
+  U: '..-', V: '...-', W: '.--', X: '-..-', Y: '-.--', Z: '--..',
+  0: '-----', 1: '.----', 2: '..---', 3: '...--', 4: '....-', 5: '.....', 6: '-....', 7: '--...', 8: '---..', 9: '----.',
+  '.': '.-.-.-', ',': '--..--', '?': '..--..', "'": '.----.', '!': '-.-.--', '/': '-..-.', '(': '-.--.', ')': '-.--.-',
+  '&': '.-...', ':': '---...', ';': '-.-.-.', '=': '-...-', '+': '.-.-.', '-': '-....-', '_': '..--.-', '"': '.-..-.',
+  '$': '...-..-', '@': '.--.-.',
+};
+
+export function morseEncode(text) {
+  return String(text == null ? '' : text).toUpperCase().split('\n').map((line) => line.split(' ')
+    .map((word) => [...word].map((c) => MORSE[c] || '').filter(Boolean).join(' '))
+    .filter(Boolean).join(' / ')).join('\n');
+}
+
+export function morseDecode(text) {
+  const rev = Object.fromEntries(Object.entries(MORSE).map(([k, v]) => [v, k]));
+  return String(text == null ? '' : text).trim().split('\n').map((line) => line.split(/\s*\/\s*/)
+    .map((word) => word.trim().split(/\s+/).map((code) => rev[code] || '').join(''))
+    .join(' ')).join('\n');
+}
+
+export function binaryEncode(text) {
+  return [...utf8(text)].map((b) => b.toString(2).padStart(8, '0')).join(' ');
+}
+
+export function binaryDecode(text) {
+  const bits = String(text || '').replace(/[^01]/g, '');
+  if (!bits.length || bits.length % 8) throw new Error('Binary needs groups of eight 0s and 1s.');
+  const bytes = [];
+  for (let i = 0; i < bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return fromUtf8(bytes);
+}
+
+export function octalEncode(text) {
+  return [...utf8(text)].map((b) => b.toString(8).padStart(3, '0')).join(' ');
+}
+
+export function octalDecode(text) {
+  const groups = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!groups.length) throw new Error('Nothing to decode.');
+  const bytes = groups.map((g) => {
+    const n = parseInt(g, 8);
+    if (Number.isNaN(n) || n > 255) throw new Error('"' + g + '" is not an octal byte.');
+    return n;
+  });
+  return fromUtf8(bytes);
+}
+
+export function asciiCodes(text) {
+  return [...String(text == null ? '' : text)].map((c) => c.codePointAt(0)).join(' ');
+}
+
+export function asciiFromCodes(text) {
+  const nums = String(text || '').trim().split(/[\s,]+/).filter(Boolean).map(Number);
+  if (!nums.length || nums.some((n) => Number.isNaN(n))) throw new Error('Give me numbers separated by spaces.');
+  return String.fromCodePoint(...nums);
+}
+
+/* the parts of a link, spelled out */
+export function urlParse(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch { throw new Error('That does not look like a full link. Include https:// at the start.'); }
+  const params = [...u.searchParams.entries()];
+  const rows = [
+    ['Protocol', u.protocol.replace(':', '')],
+    ['Host', u.hostname],
+    ['Port', u.port || 'default'],
+    ['Path', u.pathname],
+    ['Fragment', u.hash ? u.hash.slice(1) : 'none'],
+    ['Query parameters', params.length ? String(params.length) : 'none'],
+  ];
+  const body = rows.map(([k, v]) => k + ': ' + v).join('\n')
+    + (params.length ? '\n\n' + params.map(([k, v]) => '  ' + k + ' = ' + v).join('\n') : '') + '\n';
+  return { rows, params, text: body, url: u };
+}
+
+/* drop the tracking rubbish that gets copied along with a link */
+export function urlClean(raw) {
+  const src = String(raw || '').trim();
+  let u;
+  try { u = new URL(src); } catch { throw new Error('That does not look like a full link. Include https:// at the start.'); }
+  const junk = /^(utm_|ga_|fbclid$|gclid$|dclid$|msclkid$|yclid$|twclid$|igshid$|mc_cid$|mc_eid$|_ga$|ref$|referrer$|source$|si$|spm$|scid$)/i;
+  const removed = [];
+  for (const key of [...u.searchParams.keys()]) {
+    if (junk.test(key)) { removed.push(key); u.searchParams.delete(key); }
+  }
+  const clean = u.toString();
+  return { url: clean, removed, text: clean + '\n' + (removed.length ? '\nRemoved: ' + removed.join(', ') + '\n' : '\nNothing to remove.\n') };
+}
+
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {
   return files.map((f, i) => {
     const n = String(start + i).padStart(pad, '0');
