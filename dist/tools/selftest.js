@@ -1919,6 +1919,51 @@ await test('width to height ratio and print size', async () => {
   return '16:9 picked, 4:5 portrait, 3000 px prints 10 inches wide at 300 dpi';
 });
 
+await test('timer clocks read the way a clock does', async () => {
+  const cases = [[0, '00:00'], [5, '00:05'], [65, '01:05'], [600, '10:00'], [3661, '1:01:01'], [7325, '2:02:05']];
+  for (const [s, want] of cases) {
+    const got = E.clockText(s);
+    if (got !== want) throw new Error(s + ' seconds gave ' + got + ', wanted ' + want);
+  }
+  if (E.clockText(-4) !== '00:00') throw new Error('a negative time did not stop at zero');
+  return 'minutes, hours and the zero floor all right';
+});
+
+await test('a time said in words', async () => {
+  const cases = [[0, '0 seconds'], [1, '1 second'], [90, '1 minute 30 seconds'], [3600, '1 hour'], [3725, '1 hour 2 minutes 5 seconds'], [300, '5 minutes']];
+  for (const [s, want] of cases) {
+    const got = E.clockWords(s);
+    if (got !== want) throw new Error(s + ' seconds gave "' + got + '", wanted "' + want + '"');
+  }
+  return 'seconds, minutes and hours all read naturally';
+});
+
+await test('the countdown stops at zero', async () => {
+  if (E.countdownLeft(30, 0) !== 30) throw new Error('start wrong');
+  if (E.countdownLeft(30, 12) !== 18) throw new Error('middle wrong');
+  if (E.countdownLeft(30, 30) !== 0) throw new Error('end wrong');
+  if (E.countdownLeft(30, 45) !== 0) throw new Error('it went past zero');
+  if (E.countdownLeft(30, 12.4) !== 17.6) throw new Error('a part second was lost');
+  return 'counts down and never goes below zero';
+});
+
+await test('pomodoro rounds move from work to rest and back', async () => {
+  const at = (s) => E.pomodoroState(s, 1500, 300);
+  let st = at(0);
+  if (st.phase !== 'work' || st.round !== 1 || st.remaining !== 1500) throw new Error('start of round 1: ' + JSON.stringify(st));
+  st = at(1499);
+  if (st.phase !== 'work' || st.remaining !== 1) throw new Error('one second before the break: ' + JSON.stringify(st));
+  st = at(1500);
+  if (st.phase !== 'break' || st.round !== 1 || st.remaining !== 300) throw new Error('break did not start: ' + JSON.stringify(st));
+  st = at(1799);
+  if (st.phase !== 'break' || st.remaining !== 1) throw new Error('last second of the break: ' + JSON.stringify(st));
+  st = at(1800);
+  if (st.phase !== 'work' || st.round !== 2 || st.remaining !== 1500) throw new Error('round 2 did not start: ' + JSON.stringify(st));
+  const quick = E.pomodoroState(12, 10, 5);
+  if (quick.phase !== 'break' || quick.remaining !== 3) throw new Error('a short cycle: ' + JSON.stringify(quick));
+  return 'work, rest and the round count all move correctly';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

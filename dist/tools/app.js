@@ -367,9 +367,192 @@ function mountPresent(container) {
   });
 }
 
+let timerCleanup = null;
+
+function mountTimers(container) {
+  const wrap = el('div', 'timerwrap');
+  const tabs = el('div', 'timertabs');
+  const panes = {};
+  const tabBtns = {};
+  const names = [['countdown', 'Countdown'], ['stopwatch', 'Stopwatch'], ['pomodoro', 'Pomodoro']];
+  for (const [key, label] of names) {
+    const b = el('button', 'secondary timertab', label);
+    b.onclick = () => {
+      for (const k of Object.keys(panes)) panes[k].hidden = k !== key;
+      for (const k of Object.keys(tabBtns)) tabBtns[k].classList.toggle('on', k === key);
+    };
+    tabBtns[key] = b;
+    tabs.append(b);
+  }
+  const show = (key) => { for (const k of Object.keys(panes)) panes[k].hidden = k !== key; for (const k of Object.keys(tabBtns)) tabBtns[k].classList.toggle('on', k === key); };
+  const beep = (twice) => {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ac = new Ctx();
+      const go = (when, dur, freq) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = 'sine'; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, ac.currentTime + when);
+        g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + when + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + when + dur);
+        o.connect(g); g.connect(ac.destination);
+        o.start(ac.currentTime + when); o.stop(ac.currentTime + when + dur + 0.05);
+      };
+      go(0, 0.35, 880);
+      if (twice) go(0.45, 0.45, 660);
+      setTimeout(() => ac.close?.(), 1600);
+    } catch (e) { /* no sound, the screen still says it */ }
+  };
+
+  // countdown
+  const cd = el('div', 'timerpane');
+  const cdDisplay = el('div', 'timerdisplay', '00:30');
+  const cdSub = el('p', 'timersub', 'Set the time, then press Start.');
+  const cdRow = el('div', 'timerrow');
+  const mk = (labelText, val, min, max) => {
+    const lab = el('label', null, labelText);
+    const inp = el('input'); inp.type = 'number'; inp.min = String(min); inp.max = String(max); inp.value = String(val);
+    lab.append(inp);
+    return [lab, inp];
+  };
+  const [cdMinLab, cdMin] = mk('Minutes', 0, 0, 600);
+  const [cdSecLab, cdSec] = mk('Seconds', 30, 0, 59);
+  cdRow.append(cdMinLab, cdSecLab);
+  const cdBtns = el('div', 'timerbtns');
+  const cdStart = el('button', 'primary', 'Start');
+  const cdReset = el('button', 'secondary', 'Reset');
+  cdBtns.append(cdStart, cdReset);
+  cd.append(cdDisplay, cdSub, cdRow, cdBtns);
+  panes.countdown = cd;
+
+  let cdTotal = 30000, cdBase = 0, cdFrom = 0, cdRunning = false, cdDone = false;
+  const cdRead = () => Math.min(600, Math.max(0, Number(cdMin.value) || 0)) * 60000 + Math.min(59, Math.max(0, Number(cdSec.value) || 0)) * 1000;
+  const cdPaint = () => {
+    const left = E.countdownLeft(cdTotal / 1000, (cdRunning ? (Date.now() - cdFrom) / 1000 + cdBase / 1000 : cdBase / 1000));
+    cdDisplay.textContent = E.clockText(left);
+    return left;
+  };
+  const cdStop = () => { if (!cdRunning) return; cdBase = cdBase + (Date.now() - cdFrom); cdRunning = false; cdStart.textContent = 'Start'; };
+  cdStart.onclick = () => {
+    if (cdRunning) { cdStop(); cdSub.textContent = 'Paused at ' + cdDisplay.textContent + '.'; return; }
+    if (cdDone) { cdBase = 0; cdDone = false; }
+    if (cdBase === 0) cdTotal = cdRead();
+    if (cdTotal <= 0) { cdSub.textContent = 'Set a time above first.'; return; }
+    cdFrom = Date.now(); cdRunning = true; cdStart.textContent = 'Pause';
+    cdSub.textContent = 'Counting down from ' + E.clockText(cdTotal / 1000) + '.';
+  };
+  cdReset.onclick = () => {
+    cdRunning = false; cdDone = false; cdBase = 0; cdStart.textContent = 'Start';
+    cdTotal = cdRead(); cdDisplay.textContent = E.clockText(cdTotal / 1000);
+    cdSub.textContent = 'Reset to ' + E.clockWords(cdTotal / 1000) + '.';
+  };
+  cdMin.oninput = cdSec.oninput = () => { if (!cdRunning && !cdDone && cdBase === 0) { cdTotal = cdRead(); cdDisplay.textContent = E.clockText(cdTotal / 1000); } };
+
+  // stopwatch
+  const sw = el('div', 'timerpane');
+  const swDisplay = el('div', 'timerdisplay', '00:00.0');
+  const swSub = el('p', 'timersub', 'Press Start, then Lap to mark a moment.');
+  const swBtns = el('div', 'timerbtns');
+  const swStart = el('button', 'primary', 'Start');
+  const swLap = el('button', 'secondary', 'Lap');
+  const swReset = el('button', 'secondary', 'Reset');
+  swBtns.append(swStart, swLap, swReset);
+  const swList = el('ol', 'timerlaps');
+  sw.append(swDisplay, swSub, swBtns, swList);
+  panes.stopwatch = sw;
+
+  let swBase = 0, swFrom = 0, swRunning = false, swLaps = [];
+  const swText = (ms) => {
+    const secs = Math.floor(ms / 1000), tenths = Math.floor((ms % 1000) / 100);
+    const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+    const body = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + tenths;
+    return h ? h + ':' + body : body;
+  };
+  const swPaint = () => {
+    const ms = swRunning ? swBase + (Date.now() - swFrom) : swBase;
+    swDisplay.textContent = swText(ms);
+    return ms;
+  };
+  swStart.onclick = () => {
+    if (swRunning) { swBase += Date.now() - swFrom; swRunning = false; swStart.textContent = 'Start'; swSub.textContent = 'Stopped at ' + swDisplay.textContent + '.'; }
+    else { swFrom = Date.now(); swRunning = true; swStart.textContent = 'Stop'; swSub.textContent = 'Running. Lap marks a split without stopping.'; }
+  };
+  swLap.onclick = () => {
+    const ms = swRunning ? swBase + (Date.now() - swFrom) : swBase;
+    if (!ms) { swSub.textContent = 'Start the watch first.'; return; }
+    swLaps.push(ms);
+    const prev = swLaps.length > 1 ? swLaps[swLaps.length - 2] : 0;
+    const li = el('li', null, swText(ms) + '  (split ' + ((ms - prev) / 1000).toFixed(1) + ' s)');
+    swList.append(li);
+    swSub.textContent = 'Lap ' + swLaps.length + ' at ' + swDisplay.textContent + '.';
+  };
+  swReset.onclick = () => {
+    swRunning = false; swBase = 0; swLaps = []; swStart.textContent = 'Start';
+    swList.innerHTML = ''; swDisplay.textContent = '00:00.0'; swSub.textContent = 'Back to zero.';
+  };
+
+  // pomodoro
+  const pm = el('div', 'timerpane');
+  const pmDisplay = el('div', 'timerdisplay', '25:00');
+  const pmSub = el('p', 'timersub', 'Work 25 minutes, rest 5, and the rounds count up.');
+  const pmRow = el('div', 'timerrow');
+  const [pmWorkLab, pmWork] = mk('Work minutes', 25, 1, 180);
+  const [pmRestLab, pmRest] = mk('Rest minutes', 5, 1, 60);
+  pmRow.append(pmWorkLab, pmRestLab);
+  const pmBtns = el('div', 'timerbtns');
+  const pmStart = el('button', 'primary', 'Start');
+  const pmReset = el('button', 'secondary', 'Reset');
+  pmBtns.append(pmStart, pmReset);
+  pm.append(pmDisplay, pmSub, pmRow, pmBtns);
+  panes.pomodoro = pm;
+
+  let pmBase = 0, pmFrom = 0, pmRunning = false, pmLastPhase = 'work';
+  const pmPaint = () => {
+    const elapsed = ((pmRunning ? pmBase + (Date.now() - pmFrom) : pmBase)) / 1000;
+    const st = E.pomodoroState(elapsed, (Number(pmWork.value) || 25) * 60, (Number(pmRest.value) || 5) * 60);
+    pmDisplay.textContent = E.clockText(st.remaining);
+    const label = st.phase === 'work' ? 'Working, round ' + st.round : 'Resting after round ' + st.round;
+    if (st.phase !== pmLastPhase) { pmLastPhase = st.phase; beep(true); }
+    if (pmRunning) pmSub.textContent = label + '.';
+    return st;
+  };
+  pmStart.onclick = () => {
+    if (pmRunning) { pmBase += Date.now() - pmFrom; pmRunning = false; pmStart.textContent = 'Start'; pmSub.textContent = 'Paused.'; return; }
+    pmFrom = Date.now(); pmRunning = true; pmStart.textContent = 'Pause';
+    pmPaint();
+  };
+  pmReset.onclick = () => {
+    pmRunning = false; pmBase = 0; pmLastPhase = 'work'; pmStart.textContent = 'Start';
+    pmDisplay.textContent = E.clockText((Number(pmWork.value) || 25) * 60);
+    pmSub.textContent = 'Back to the start of round 1.';
+  };
+  pmWork.oninput = pmRest.oninput = () => { if (!pmRunning && pmBase === 0) pmDisplay.textContent = E.clockText((Number(pmWork.value) || 25) * 60); };
+
+  const tick = () => {
+    if (cdRunning) {
+      const left = cdPaint();
+      if (left <= 0) {
+        cdRunning = false; cdDone = true; cdBase = cdTotal; cdStart.textContent = 'Start';
+        cdDisplay.textContent = '00:00'; cdSub.textContent = 'Time is up.'; beep(true);
+      }
+    }
+    if (swRunning) swPaint();
+    if (pmRunning) pmPaint();
+  };
+  const iv = setInterval(tick, 100);
+  timerCleanup = () => clearInterval(iv);
+
+  container.append(tabs, cd, sw, pm);
+  show('countdown');
+  cdTotal = cdRead();
+  cdDisplay.textContent = E.clockText(cdTotal / 1000);
+}
+
 function privacyBox() { const p = el('div', 'privacybar'); p.append(el('span', null, '◈ ' + t('privacy'))); return p; }
 
 function render() {
+  if (timerCleanup) { try { timerCleanup(); } catch (e) {} timerCleanup = null; }
   sidebar();
   const tool = toolBySlug(currentSlug());
   state.tool = tool;
@@ -384,6 +567,7 @@ function render() {
 
   const panel = el('div', 'panel');
   if (tool.custom === 'present') { main.append(panel); mountPresent(panel); main.append(privacyBox()); return; }
+  if (tool.custom === 'timers') { main.append(panel); mountTimers(panel); main.append(privacyBox()); return; }
   if (tool.slots) {
     for (const s of tool.slots) {
       const box = el('div', 'slot');

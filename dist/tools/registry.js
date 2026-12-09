@@ -2848,6 +2848,14 @@ export const tools = [
       return [out('answer.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
     },
   },
+  {
+    slug: 'timers', cat: 'utilities', name: 'Timers', nameBn: 'টাইমার', nameHi: 'टाइमर',
+    desc: 'A countdown that beeps when it reaches zero, a stopwatch with laps, and a pomodoro clock that counts your work rounds.',
+    descBn: 'শূন্যে পৌঁছালে শব্দ করা কাউন্টডাউন, ল্যাপসহ স্টপওয়াচ, আর কাজের রাউন্ড গোনা পোমোডোরো ঘড়ি।',
+    descHi: 'शून्य पर पहुँचने पर बीप करने वाला काउंटडाउन, लैप वाला स्टॉपवॉच, और काम के राउंड गिनने वाली पोमोडोरो घड़ी।',
+    accept: '', multiple: false, custom: 'timers', noRun: true, noFiles: true,
+    fields: [],
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;

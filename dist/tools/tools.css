@@ -121,3 +121,21 @@
   border-radius: 10px;
   border: 1px solid var(--line);
 }
+
+/* timers */
+.timerwrap { display: grid; gap: 14px; }
+.timertabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.timertab { border: 1px solid var(--line); border-radius: 999px; }
+.timertab.on { background: var(--teal); color: #fff; border-color: var(--teal); }
+.timerpane { display: grid; gap: 12px; }
+.timerdisplay { font-size: 58px; font-weight: 700; letter-spacing: 2px; text-align: center; padding: 14px 0; font-variant-numeric: tabular-nums; color: var(--ink); }
+.timersub { text-align: center; color: var(--muted); font-size: 15px; margin: -6px 0 0; }
+.timerrow { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; justify-content: center; }
+.timerrow label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.timerrow input { width: 92px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
+.timerbtns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.timerbtns button { border-radius: 8px; font-size: 15px; padding: 10px 18px; }
+.timerlaps { margin: 0; padding-left: 22px; max-height: 200px; overflow: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .timerdisplay { font-size: 46px; } }
+
+.timerpane[hidden] { display: none; }

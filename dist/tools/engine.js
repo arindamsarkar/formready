@@ -5160,3 +5160,29 @@ export function everydayNumbers(mode, o = {}) {
   }
   return { rows: rows.map(([k, v]) => [k, String(v)]), working };
 }
+
+const b18pad = (n) => String(n).padStart(2, '0');
+export const clockText = (secs) => {
+  const s = Math.max(0, Math.ceil(Number(secs) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? h + ':' + b18pad(m) + ':' + b18pad(sec) : b18pad(m) + ':' + b18pad(sec);
+};
+export const clockWords = (secs) => {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const bits = [];
+  if (h) bits.push(h + (h === 1 ? ' hour' : ' hours'));
+  if (m) bits.push(m + (m === 1 ? ' minute' : ' minutes'));
+  if (sec || !bits.length) bits.push(sec + (sec === 1 ? ' second' : ' seconds'));
+  return bits.join(' ');
+};
+export const countdownLeft = (totalSec, elapsedSec) => Math.max(0, (Number(totalSec) || 0) - (Number(elapsedSec) || 0));
+export const pomodoroState = (elapsedSec, workSec = 1500, breakSec = 300) => {
+  const work = Math.max(1, Number(workSec) || 1500), rest = Math.max(1, Number(breakSec) || 300);
+  const cycle = work + rest;
+  const elapsed = Math.max(0, Number(elapsedSec) || 0);
+  const round = Math.floor(elapsed / cycle) + 1;
+  const within = elapsed % cycle;
+  const onWork = within < work;
+  return { phase: onWork ? 'work' : 'break', round, remaining: onWork ? work - within : cycle - within };
+};
