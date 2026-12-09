@@ -440,6 +440,139 @@ export async function organizePdf(bytes, { order = '', remove = '', rotate = 0 }
   return out.save();
 }
 
+const MM = 2.834645669;
+const PAGE_SIZES = { a4: [595.28, 841.89], a4l: [841.89, 595.28], letter: [612, 792], a5: [419.53, 595.28] };
+
+export async function pdfSurgery(bytes, { action = 'reorder', order = '', remove = '', duplicate = '', rotate = 0 } = {}) {
+  const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const total = src.getPageCount();
+  const idxOf = (text) => {
+    const list = [];
+    for (const r of parseRanges(text, total)) for (let i = r.from; i <= r.to; i++) list.push(i - 1);
+    return list;
+  };
+  const all = Array.from({ length: total }, (_, i) => i);
+  let idx;
+  if (action === 'extract') idx = idxOf(order);
+  else if (action === 'delete') { const drop = new Set(idxOf(remove)); idx = all.filter((i) => !drop.has(i)); }
+  else if (action === 'odd') idx = all.filter((i) => i % 2 === 0);
+  else if (action === 'even') idx = all.filter((i) => i % 2 === 1);
+  else if (action === 'reverse') idx = all.slice().reverse();
+  else if (action === 'duplicate') idx = all.concat(idxOf(duplicate));
+  else { const drop = new Set(idxOf(remove)); idx = (order.trim() ? idxOf(order) : all).filter((i) => !drop.has(i)); }
+  if (!idx.length) throw new Error('No pages left. Check the page numbers.');
+  const out = await L.PDFDocument.create();
+  const pages = await out.copyPages(src, idx);
+  pages.forEach((p) => {
+    if (rotate) p.setRotation(L.degrees((p.getRotation().angle + rotate) % 360));
+    out.addPage(p);
+  });
+  return out.save();
+}
+
+export async function pdfNup(bytes, { perSheet = 2, booklet = false, margin = 18, gap = 10 } = {}) {
+  const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const pages = src.getPages();
+  const n = pages.length;
+  if (!n) throw new Error('That PDF has no pages.');
+  const per = Math.max(2, Math.min(9, perSheet));
+  const cols = per <= 2 ? 2 : per <= 4 ? 2 : 3;
+  const rows = Math.ceil(per / cols);
+  const out = await L.PDFDocument.create();
+  const embedded = await out.embedPages(pages);
+  let order = embedded.map((_, i) => i);
+  if (booklet) order = order.slice(0, Math.ceil(n / 2) * 2);
+  const [pw, ph] = PAGE_SIZES.a4l;
+  const cellW = (pw - margin * 2 - gap * (cols - 1)) / cols;
+  const cellH = (ph - margin * 2 - gap * (rows - 1)) / rows;
+  if (booklet) {
+    const half = Math.ceil(order.length / 2);
+    for (let i = 0; i < half; i++) {
+      const left = order[i], right = order[order.length - 1 - i];
+      const page = out.addPage([pw, ph]);
+      [[left, 0], [right, 1]].forEach(([pi, slot]) => {
+        const emb = embedded[pi];
+        if (!emb) return;
+        const k = Math.min(cellW / emb.width, cellH / emb.height);
+        const w = emb.width * k, h = emb.height * k;
+        page.drawPage(emb, { x: margin + slot * (cellW + gap) + (cellW - w) / 2, y: margin + (cellH - h) / 2, width: w, height: h });
+      });
+    }
+  } else {
+    for (let s = 0; s < order.length; s += per) {
+      const page = out.addPage([pw, ph]);
+      order.slice(s, s + per).forEach((pi, k) => {
+        const emb = embedded[pi];
+        const cx = k % cols, cy = rows - 1 - Math.floor(k / cols);
+        const k2 = Math.min(cellW / emb.width, cellH / emb.height);
+        const w = emb.width * k2, h = emb.height * k2;
+        page.drawPage(emb, { x: margin + cx * (cellW + gap) + (cellW - w) / 2, y: margin + cy * (cellH + gap) + (cellH - h) / 2, width: w, height: h });
+      });
+    }
+  }
+  return out.save();
+}
+
+export async function mergeScansPdf(aBytes, bBytes, { startWith = 'a' } = {}) {
+  const a = await L.PDFDocument.load(aBytes, { ignoreEncryption: true });
+  const b = await L.PDFDocument.load(bBytes, { ignoreEncryption: true });
+  const na = a.getPageCount(), nb = b.getPageCount();
+  const out = await L.PDFDocument.create();
+  const steps = [];
+  for (let i = 0; i < Math.max(na, nb); i++) {
+    const pair = startWith === 'a' ? [['a', i], ['b', i]] : [['b', i], ['a', i]];
+    for (const [which, k] of pair) {
+      if (which === 'a' && k < na) steps.push(['a', k]);
+      if (which === 'b' && k < nb) steps.push(['b', k]);
+    }
+  }
+  for (const [which, k] of steps) {
+    const [p] = await out.copyPages(which === 'a' ? a : b, [k]);
+    out.addPage(p);
+  }
+  return out.save();
+}
+
+export async function cropPdf(bytes, { top = 0, bottom = 0, left = 0, right = 0 } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  for (const p of doc.getPages()) {
+    const { width, height } = p.getSize();
+    const x = left * MM, y = bottom * MM;
+    const w = width - (left + right) * MM, h = height - (top + bottom) * MM;
+    if (w < 20 || h < 20) throw new Error('Those margins are bigger than the page itself.');
+    p.setCropBox(x, y, w, h);
+  }
+  return doc.save();
+}
+
+export async function resizePdfPages(bytes, { pageSize = 'a4', fit = 'fit', margin = 0 } = {}) {
+  const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const pages = src.getPages();
+  if (!pages.length) throw new Error('That PDF has no pages.');
+  const out = await L.PDFDocument.create();
+  const embedded = await out.embedPages(pages);
+  embedded.forEach((emb) => {
+    let pw, ph;
+    if (pageSize === 'keep') { pw = emb.width + margin * 2 * MM; ph = emb.height + margin * 2 * MM; }
+    else if (pageSize === 'auto') { const land = emb.width > emb.height; [pw, ph] = land ? PAGE_SIZES.a4l : PAGE_SIZES.a4; }
+    else [pw, ph] = PAGE_SIZES[pageSize] || PAGE_SIZES.a4;
+    const availW = pw - margin * 2 * MM, availH = ph - margin * 2 * MM;
+    const k = fit === 'stretch' ? null : Math.min(availW / emb.width, availH / emb.height);
+    const w = k ? emb.width * k : availW, h = k ? emb.height * k : availH;
+    const page = out.addPage([pw, ph]);
+    page.drawPage(emb, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+  });
+  return out.save();
+}
+
+export async function flattenPdfForm(bytes) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const form = doc.getForm();
+  const count = form.getFields().length;
+  if (count) form.flatten();
+  return { bytes: await doc.save(), fields: count };
+}
+
 export async function pdfToText(bytes, { onPage } = {}) {
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const out = [];

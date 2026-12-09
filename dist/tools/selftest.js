@@ -435,6 +435,69 @@ await test('frames from a 3 second video', async () => {
   return r.frames.length + ' frames at ' + r.width + '×' + r.height + ', ' + r.duration.toFixed(1) + 's, first ' + E.fmtKB(r.frames[0].blob.size);
 });
 
+
+await test('pdf pages: keep only 2-3 of 3', async () => {
+  const b = await E.pdfSurgery(pdf3, { action: 'extract', order: '2-3' });
+  const n = await E.pdfPageCount(b);
+  if (n !== 2) throw new Error('pages ' + n);
+  return '2 of 3 kept';
+});
+
+await test('pdf pages: delete page 2 and reverse', async () => {
+  const b = await E.pdfSurgery(pdf3, { action: 'delete', remove: '2' });
+  if (await E.pdfPageCount(b) !== 2) throw new Error('delete failed');
+  const r = await E.pdfSurgery(pdf3, { action: 'reverse' });
+  if (await E.pdfPageCount(r) !== 3) throw new Error('reverse failed');
+  const o = await E.pdfSurgery(pdf3, { action: 'odd' });
+  if (await E.pdfPageCount(o) !== 2) throw new Error('odd failed');
+  return 'delete, reverse and odd pages all right';
+});
+
+await test('pdf 4-up puts 3 pages on 1 sheet', async () => {
+  const b = await E.pdfNup(pdf3, { perSheet: 4 });
+  const n = await E.pdfPageCount(b);
+  if (n !== 1) throw new Error('sheets ' + n);
+  return '3 pages on 1 sheet';
+});
+
+await test('front and back scans interleave to 5', async () => {
+  const b = await E.mergeScansPdf(pdf3, pdf2, { startWith: 'a' });
+  const n = await E.pdfPageCount(b);
+  if (n !== 5) throw new Error('pages ' + n);
+  return '3 + 2 = 5 in reading order';
+});
+
+await test('crop pdf margins shrinks the box', async () => {
+  const b = await E.cropPdf(pdf3, { top: 20, bottom: 20, left: 10, right: 10 });
+  const doc = await L.PDFDocument.load(b);
+  const box = doc.getPage(0).getCropBox();
+  if (Math.round(box.width) >= 595) throw new Error('width ' + Math.round(box.width));
+  return 'crop box ' + Math.round(box.width) + 'x' + Math.round(box.height);
+});
+
+await test('resize pdf pages to A4', async () => {
+  const b = await E.resizePdfPages(pdf2, { pageSize: 'a4', margin: 10 });
+  const doc = await L.PDFDocument.load(b);
+  const s = doc.getPage(0).getSize();
+  if (Math.abs(s.width - 595.28) > 1) throw new Error('size ' + s.width);
+  return 'A4 ' + Math.round(s.width) + 'x' + Math.round(s.height);
+});
+
+await test('flatten a filled pdf form', async () => {
+  const d = await L.PDFDocument.create();
+  const page = d.addPage([595, 842]);
+  const field = d.getForm().createTextField('name');
+  field.setText('Arindam');
+  field.addToPage(page, { x: 50, y: 700, width: 220, height: 24 });
+  const filled = await d.save();
+  const r = await E.flattenPdfForm(filled);
+  const after = await L.PDFDocument.load(r.bytes);
+  const left = after.getForm().getFields().length;
+  if (r.fields !== 1) throw new Error('fields found ' + r.fields);
+  if (left !== 0) throw new Error('fields left ' + left);
+  return '1 field flattened, 0 left';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

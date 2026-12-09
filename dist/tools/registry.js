@@ -503,21 +503,31 @@ export const tools = [
 
   /* ---------------- PDF (B2) ---------------- */
   {
-    slug: 'organize-pdf', cat: 'pdf', name: 'Reorder PDF pages', nameBn: 'PDF-এর পাতা সাজান', nameHi: 'PDF के पन्ने क्रम में लगाएँ',
-    desc: 'Change page order, drop pages you do not need, or rotate everything.',
-    descBn: 'পাতার ক্রম বদলান, অদরকারি পাতা বাদ দিন বা ঘোরান।',
-    descHi: 'पन्नों का क्रम बदलें, फ़ालतू पन्ने हटाएँ या घुमाएँ।',
+    slug: 'organize-pdf', cat: 'pdf', name: 'PDF pages: reorder, keep, delete', nameBn: 'PDF-এর পাতা: সাজান, রাখুন, বাদ দিন', nameHi: 'PDF के पन्ने: क्रम, रखें, हटाएँ',
+    desc: 'Reorder pages, keep only the ones you pick, drop the rest, take odd or even pages, reverse, duplicate, or rotate.',
+    descBn: 'পাতার ক্রম বদলান, শুধু বাছাই করা পাতা রাখুন, বাকি বাদ দিন, জোড় বা বিজোড় নিন, উল্টে দিন, নকল করুন বা ঘোরান।',
+    descHi: 'पन्नों का क्रम बदलें, चुने हुए पन्ने रखें, बाकी हटाएँ, सम या विषम लें, उलटें, दोहराएँ या घुमाएँ।',
     accept: 'application/pdf', multiple: false,
     fields: [
-      { name: 'order', label: 'New order (e.g. 3,1,2 or 2-4,1)', type: 'text', placeholder: 'blank = keep order' },
-      { name: 'remove', label: 'Remove pages (e.g. 2, 5-6)', type: 'text' },
-      { name: 'rotate', label: 'Rotate every page', type: 'select', value: '0', options: [{ v: '0', label: 'No rotation' }, { v: '90', label: '90°' }, { v: '180', label: '180°' }, { v: '270', label: '270°' }] },
+      { name: 'action', label: 'What to do', type: 'select', value: 'reorder', options: [
+        { v: 'reorder', label: 'Reorder (and remove)' },
+        { v: 'extract', label: 'Keep only these pages' },
+        { v: 'delete', label: 'Delete these pages' },
+        { v: 'odd', label: 'Keep odd pages (1, 3, 5...)' },
+        { v: 'even', label: 'Keep even pages (2, 4, 6...)' },
+        { v: 'reverse', label: 'Reverse the order' },
+        { v: 'duplicate', label: 'Duplicate these pages' },
+      ] },
+      { name: 'order', label: 'Pages (reorder or keep)', type: 'text', placeholder: 'e.g. 3,1,2 or 2-4,1' },
+      { name: 'remove', label: 'Pages to remove', type: 'text', placeholder: 'e.g. 2, 5-6' },
+      { name: 'duplicate', label: 'Pages to duplicate', type: 'text', placeholder: 'e.g. 1, 3' },
+      { name: 'rotate', label: 'Rotate every page', type: 'select', value: '0', options: [{ v: '0', label: 'No rotation' }, { v: '90', label: '90 degrees' }, { v: '180', label: '180 degrees' }, { v: '270', label: '270 degrees' }] },
     ],
     async run({ files, opts }) {
       const f = files[0];
-      const bytes = await E.organizePdf(await E.toBytes(f), { order: opts.order, remove: opts.remove, rotate: +opts.rotate });
+      const bytes = await E.pdfSurgery(await E.toBytes(f), { action: opts.action, order: opts.order, remove: opts.remove, duplicate: opts.duplicate, rotate: +opts.rotate });
       const n = await E.pdfPageCount(bytes);
-      return [pdfBytes(bytes, E.baseName(f.name) + '-organized.pdf', n + ' pages · ' + E.fmtKB(bytes.length))];
+      return [pdfBytes(bytes, E.baseName(f.name) + '-pages.pdf', (n === 1 ? '1 page' : n + ' pages') + ' · ' + E.fmtKB(bytes.length))];
     },
   },
   {
@@ -568,6 +578,93 @@ export const tools = [
       if (!files[0] || !slots.signature) throw new Error('Add the PDF and the signature image.');
       const bytes = await E.stampImageOnPdf(await E.toBytes(files[0]), slots.signature, { page: opts.page, corner: opts.corner, widthMm: +opts.widthMm });
       return [pdfBytes(bytes, E.baseName(files[0].name) + '-signed.pdf', E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-nup', cat: 'pdf', name: 'Several pages on one sheet', nameBn: 'এক পাতায় কয়েকটি পাতা', nameHi: 'एक शीट पर कई पन्ने',
+    desc: 'Put 2, 4, 6 or 9 pages on one A4 sheet, or make a booklet that folds in the middle.',
+    descBn: 'এক A4 পাতায় ২, ৪, ৬ বা ৯টি পাতা বসান, বা মাঝখানে ভাঁজ করার বুকলেট বানান।',
+    descHi: 'एक A4 शीट पर 2, 4, 6 या 9 पन्ने रखें, या बीच में मोड़ने वाली बुकलेट बनाएँ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'perSheet', label: 'Pages per sheet', type: 'select', value: '2', options: [{ v: '2', label: '2' }, { v: '4', label: '4' }, { v: '6', label: '6' }, { v: '9', label: '9' }] },
+      { name: 'booklet', label: 'Booklet (fold in the middle)', type: 'select', value: 'no', options: [{ v: 'no', label: 'No, just N-up' }, { v: 'yes', label: 'Yes, booklet order' }] },
+      { name: 'margin', label: 'Margin (mm)', type: 'number', value: 12 },
+      { name: 'gap', label: 'Space between pages (mm)', type: 'number', value: 8 },
+    ],
+    warn: 'Booklet order is for printing double-sided and folding. Print one copy on plain paper first and check the order before the real run.',
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.pdfNup(await E.toBytes(f), { perSheet: +opts.perSheet, booklet: opts.booklet === 'yes', margin: +opts.margin, gap: +opts.gap });
+      const n = await E.pdfPageCount(bytes);
+      return [pdfBytes(bytes, E.baseName(f.name) + (opts.booklet === 'yes' ? '-booklet.pdf' : '-nup.pdf'), (n === 1 ? '1 sheet' : n + ' sheets') + ' · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-merge-scans', cat: 'pdf', name: 'Join front and back scans', nameBn: 'সামনের ও পিছনের স্ক্যান জোড়া দিন', nameHi: 'आगे और पीछे के स्कैन जोड़ें',
+    desc: 'Two PDFs from a single-sided scanner, one with all the front sides and one with all the backs. This puts them in reading order.',
+    descBn: 'একটি স্ক্যানারে সামনের সব পাতা এক PDF-এ আর পিছনের সব পাতা আরেক PDF-এ। এটি দুটিকে পড়ার ক্রমে সাজায়।',
+    descHi: 'एक स्कैनर से आगे के सारे पन्ने एक PDF में और पीछे के सारे पन्ने दूसरे में। यह उन्हें पढ़ने के क्रम में लगाता है।',
+    accept: 'application/pdf', multiple: true,
+    fields: [
+      { name: 'startWith', label: 'First file is', type: 'select', value: 'a', options: [{ v: 'a', label: 'Front sides' }, { v: 'b', label: 'Back sides' }] },
+    ],
+    async run({ files, opts }) {
+      if (files.length !== 2) throw new Error('Add exactly two PDFs: one with the fronts, one with the backs.');
+      const bytes = await E.mergeScansPdf(await E.toBytes(files[0]), await E.toBytes(files[1]), { startWith: opts.startWith });
+      const n = await E.pdfPageCount(bytes);
+      return [pdfBytes(bytes, 'fronts-and-backs.pdf', (n === 1 ? '1 page' : n + ' pages') + ' · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-crop', cat: 'pdf', name: 'Crop PDF margins', nameBn: 'PDF-এর মার্জিন কাটুন', nameHi: 'PDF का मार्जिन काटें',
+    desc: 'Trim a margin off every page, for a scan with a wide dark border or a page with too much white space.',
+    descBn: 'প্রতিটি পাতা থেকে মার্জিন কেটে নিন, কালো ধারের স্ক্যান বা বেশি সাদা জায়গার পাতার জন্য।',
+    descHi: 'हर पन्ने से मार्जिन काटें, काली धार वाले स्कैन या ज़्यादा सफ़ेद जगह वाले पन्ने के लिए।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'top', label: 'Cut from top (mm)', type: 'number', value: 0 },
+      { name: 'bottom', label: 'Cut from bottom (mm)', type: 'number', value: 0 },
+      { name: 'left', label: 'Cut from left (mm)', type: 'number', value: 0 },
+      { name: 'right', label: 'Cut from right (mm)', type: 'number', value: 0 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.cropPdf(await E.toBytes(f), { top: +opts.top, bottom: +opts.bottom, left: +opts.left, right: +opts.right });
+      return [pdfBytes(bytes, E.baseName(f.name) + '-cropped.pdf', E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-resize', cat: 'pdf', name: 'Resize PDF pages', nameBn: 'PDF পাতার মাপ বদলান', nameHi: 'PDF पन्नों का साइज़ बदलें',
+    desc: 'Fit every page onto A4, A5 or Letter, or add a margin around the pages as they are.',
+    descBn: 'প্রতিটি পাতা A4, A5 বা Letter-এ বসান, বা পাতার চারপাশে মার্জিন যোগ করুন।',
+    descHi: 'हर पन्ने को A4, A5 या Letter पर बैठाएँ, या पन्नों के चारों ओर मार्जिन जोड़ें।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'pageSize', label: 'Page size', type: 'select', value: 'a4', options: [{ v: 'a4', label: 'A4 (portrait)' }, { v: 'a4l', label: 'A4 landscape' }, { v: 'letter', label: 'Letter' }, { v: 'a5', label: 'A5' }, { v: 'auto', label: 'A4, turning landscape pages' }, { v: 'keep', label: 'Keep size, add margin only' }] },
+      { name: 'fit', label: 'Fit', type: 'select', value: 'fit', options: [{ v: 'fit', label: 'Fit whole page (no cutting)' }, { v: 'stretch', label: 'Stretch to fill' }] },
+      { name: 'margin', label: 'Margin (mm)', type: 'number', value: 0 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.resizePdfPages(await E.toBytes(f), { pageSize: opts.pageSize, fit: opts.fit, margin: +opts.margin });
+      const n = await E.pdfPageCount(bytes);
+      return [pdfBytes(bytes, E.baseName(f.name) + '-resized.pdf', (n === 1 ? '1 page' : n + ' pages') + ' · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-flatten', cat: 'pdf', name: 'Flatten a PDF form', nameBn: 'PDF ফর্ম ফ্ল্যাট করুন', nameHi: 'PDF फ़ॉर्म फ़्लैट करें',
+    desc: 'Turn filled-in form boxes into ordinary page content, so the answers stay put and the next person cannot edit them.',
+    descBn: 'ভরা ফর্মের ঘরগুলো সাধারণ পাতার অংশ করে দিন, যাতে উত্তর ঠিক থাকে আর পরের কেউ বদলাতে না পারে।',
+    descHi: 'भरे हुए फ़ॉर्म बॉक्स को आम पन्ने का हिस्सा बना दें, ताकि जवाब जस के तस रहें और अगला कोई बदल न सके।',
+    accept: 'application/pdf', multiple: false,
+    fields: [],
+    warn: 'After flattening, the form cannot be filled or edited again. Keep your original file.',
+    async run({ files }) {
+      const f = files[0];
+      const r = await E.flattenPdfForm(await E.toBytes(f));
+      const note = r.fields ? r.fields + ' form fields flattened · ' + E.fmtKB(r.bytes.length) : 'No form fields found, saved as it was';
+      return [pdfBytes(r.bytes, E.baseName(f.name) + '-flat.pdf', note)];
     },
   },
   /* ---------------- FILES (B3) ---------------- */
