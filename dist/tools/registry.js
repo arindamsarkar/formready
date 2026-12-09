@@ -1224,13 +1224,29 @@ export const tools = [
     desc: 'Pretty-print a JSON file, or squeeze it onto one line.',
     descBn: 'JSON সুন্দরভাবে সাজান বা এক লাইনে ছোট করুন।',
     descHi: 'JSON सुंदर ढंग से सजाएँ या एक लाइन में छोटा करें।',
-    accept: '.json,.txt,application/json,text/plain', multiple: false,
-    fields: [{ name: 'mode', label: 'Output', type: 'select', value: 'pretty', options: [{ v: 'pretty', label: 'Readable (indented)' }, { v: 'minify', label: 'One line (small)' }] }],
+    accept: '.json,.txt,application/json,text/plain', multiple: false, textInput: 'Your JSON (or pick a file)',
+    textPlaceholder: 'paste JSON here, or choose a file',
+    fields: [{ name: 'mode', label: 'Output', type: 'select', value: 'pretty', options: [
+      { v: 'pretty', label: 'Readable (indented)' }, { v: 'minify', label: 'One line (small)' },
+      { v: 'sortkeys', label: 'Keys in alphabetical order' }, { v: 'flatten', label: 'Flatten into dotted keys' },
+    ] }],
     async run({ files, opts }) {
-      const text = await files[0].text();
-      const outText = E.jsonFormat(text, { mode: opts.mode });
+      const text = files.length ? await files[0].text() : (opts.text || '');
+      if (!text.trim()) throw new Error('Paste some JSON or pick a file first.');
+      const base = files.length ? E.baseName(files[0].name) : 'data';
+      let outText, note;
+      if (opts.mode === 'sortkeys' || opts.mode === 'flatten') {
+        let parsed;
+        try { parsed = JSON.parse(text); } catch { throw new Error('That is not valid JSON. Check the brackets and commas.'); }
+        outText = JSON.stringify(opts.mode === 'sortkeys' ? E.jsonSortKeys(parsed) : E.jsonFlatten(parsed), null, 2) + '\n';
+        note = opts.mode === 'sortkeys' ? 'keys sorted · ' : 'flattened to ' + Object.keys(JSON.parse(outText)).length + ' keys · ';
+      } else {
+        outText = E.jsonFormat(text, { mode: opts.mode });
+        note = 'valid JSON · ';
+      }
       const blob = E.toBlob(new TextEncoder().encode(outText), 'application/json');
-      return [out(E.baseName(files[0].name) + (opts.mode === 'minify' ? '-min.json' : '-pretty.json'), blob, 'valid JSON · ' + E.fmtKB(blob.size))];
+      const suffix = { minify: '-min.json', pretty: '-pretty.json', sortkeys: '-sorted.json', flatten: '-flat.json' }[opts.mode] || '.json';
+      return [out(base + suffix, blob, note + E.fmtKB(blob.size))];
     },
   },
 
@@ -1703,6 +1719,75 @@ export const tools = [
       if (!res.length) throw new Error('Nothing came out. Check the code you pasted.');
       const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
       return [out(name, blob, (enc ? 'encoded' : 'decoded') + ' · ' + res.length + ' characters · ' + E.fmtKB(blob.size))];
+    },
+  },
+
+  {
+    slug: 'code-format', cat: 'dev', name: 'Tidy up code', nameBn: 'কোড সাজান', nameHi: 'कोड सजाएँ',
+    desc: 'Indent HTML, CSS, SQL, XML or YAML so it can be read, or squeeze it onto fewer lines.',
+    descBn: 'HTML, CSS, SQL, XML বা YAML পড়ার মতো সাজান, বা কম লাইনে ছোট করুন।',
+    descHi: 'HTML, CSS, SQL, XML या YAML पढ़ने लायक सजाएँ, या कम लाइनों में छोटा करें।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Paste the code',
+    textPlaceholder: '<div><p>Hello</p></div>   or   select * from forms where id=1',
+    fields: [
+      { name: 'lang', label: 'Language', type: 'select', value: 'html', options: [
+        { v: 'html', label: 'HTML' }, { v: 'css', label: 'CSS' }, { v: 'sql', label: 'SQL' }, { v: 'xml', label: 'XML' }, { v: 'yaml', label: 'YAML' },
+      ] },
+      { name: 'squeeze', label: 'Squeeze onto fewer lines', type: 'check' },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Paste some code first.');
+      const minify = !!opts.squeeze;
+      const ext = { html: 'html', css: 'css', sql: 'sql', xml: 'xml', yaml: 'yaml' }[opts.lang] || 'txt';
+      let res;
+      if (opts.lang === 'html') res = E.formatHtml(src, { minify });
+      else if (opts.lang === 'css') res = E.formatCss(src, { minify });
+      else if (opts.lang === 'sql') res = E.formatSql(src, { minify });
+      else if (opts.lang === 'xml') res = E.formatXml(src, { minify });
+      else {
+        const value = E.yamlParse(src);
+        if (value == null) throw new Error('No YAML found in that text.');
+        res = E.jsonToYaml(value);
+      }
+      const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
+      const lines = res.trim().split('\n').length;
+      return [out('tidied.' + ext, blob, lines + (lines === 1 ? ' line' : ' lines') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'data-convert', cat: 'data', name: 'Switch between data formats', nameBn: 'ডেটা ফরম্যাট বদলান', nameHi: 'डेटा फ़ॉर्मैट बदलें',
+    desc: 'YAML to JSON, JSON to YAML, XML to JSON, or JSON to XML, with the structure kept.',
+    descBn: 'YAML থেকে JSON, JSON থেকে YAML, XML থেকে JSON, বা JSON থেকে XML, গঠন অটুট রেখে।',
+    descHi: 'YAML से JSON, JSON से YAML, XML से JSON, या JSON से XML, ढाँचा बना रहे।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Paste the data',
+    textPlaceholder: 'name: Arindam\nexams:\n  - SSC GD\n  - IBPS',
+    fields: [
+      { name: 'dir', label: 'Direction', type: 'select', value: 'yaml2json', options: [
+        { v: 'yaml2json', label: 'YAML to JSON' }, { v: 'json2yaml', label: 'JSON to YAML' },
+        { v: 'xml2json', label: 'XML to JSON' }, { v: 'json2xml', label: 'JSON to XML' },
+      ] },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Paste some data first.');
+      const needJson = () => {
+        try { return JSON.parse(src); } catch { throw new Error('That is not valid JSON. Check the brackets and commas.'); }
+      };
+      let res, name, mime = 'text/plain', note;
+      if (opts.dir === 'yaml2json') {
+        const value = E.yamlParse(src);
+        if (value == null) throw new Error('No YAML found in that text.');
+        res = JSON.stringify(value, null, 2) + '\n'; name = 'data.json'; mime = 'application/json'; note = 'read as YAML';
+      } else if (opts.dir === 'json2yaml') {
+        res = E.jsonToYaml(needJson()); name = 'data.yaml'; note = 'read as JSON';
+      } else if (opts.dir === 'xml2json') {
+        res = JSON.stringify(E.xmlToJson(src), null, 2) + '\n'; name = 'data.json'; mime = 'application/json'; note = 'read as XML';
+      } else {
+        res = E.jsonToXml(needJson(), 'data'); name = 'data.xml'; mime = 'application/xml'; note = 'read as JSON';
+      }
+      const blob = E.toBlob(new TextEncoder().encode(res), mime);
+      return [out(name, blob, note + ' · ' + E.fmtKB(blob.size))];
     },
   },
 

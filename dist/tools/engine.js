@@ -2476,7 +2476,8 @@ const LOREM_WORDS = ('lorem ipsum dolor sit amet consectetur adipiscing elit sed
 export function loremIpsum({ paragraphs = 3, sentences = 4, startWithLorem = true } = {}) {
   const pcount = Math.max(1, Math.min(20, Number(paragraphs) || 3));
   const scount = Math.max(1, Math.min(20, Number(sentences) || 4));
-  let n = startWithLorem ? 5 : 0; // skip the opening words so the first sentence does not repeat them
+  // the word list starts with the classic opening; skip it unless it was asked for, so the switch means something
+  let n = startWithLorem ? 5 : 12;
   const word = () => LOREM_WORDS[n++ % LOREM_WORDS.length];
   const sentence = () => {
     const len = 6 + Math.floor(Math.random() * 8);
@@ -2735,6 +2736,257 @@ export function urlClean(raw) {
   }
   const clean = u.toString();
   return { url: clean, removed, text: clean + '\n' + (removed.length ? '\nRemoved: ' + removed.join(', ') + '\n' : '\nNothing to remove.\n') };
+}
+
+/* ---------- formatters and data conversion (B10) ---------- */
+
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
+export function formatHtml(html, { minify = false } = {}) {
+  const src = String(html == null ? '' : html).replace(/\r\n?/g, '\n');
+  if (minify) return src.replace(/>\s+</g, '><').replace(/[ \t]{2,}/g, ' ').trim() + '\n';
+  const tokens = mergeInline(src.replace(/>\s+</g, '><').split(/(<[^>]+>)/).filter((t) => t.trim()));
+  let depth = 0;
+  const out = [];
+  for (const tok of tokens) {
+    if (/^<\//.test(tok)) { depth = Math.max(0, depth - 1); out.push('  '.repeat(depth) + tok); }
+    else if (/^</.test(tok)) {
+      out.push('  '.repeat(depth) + tok);
+      const name = (tok.match(/^<\s*([a-zA-Z0-9-]+)/) || [])[1];
+      const complete = /^<([a-zA-Z0-9-]+)[^>]*>[\s\S]*<\/\1>$/.test(tok);
+      if (name && !complete && !VOID_TAGS.has(name.toLowerCase()) && !/\/>$/.test(tok) && !/^<!/.test(tok)) depth++;
+    } else out.push('  '.repeat(depth) + tok.trim());
+  }
+  return out.join('\n') + '\n';
+}
+
+/* <p>Hello</p> reads better on one line than split over three */
+function mergeInline(tokens) {
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const open = tokens[i];
+    const text = tokens[i + 1];
+    const close = tokens[i + 2];
+    if (/^<[a-zA-Z]/.test(open) && !/\/>$/.test(open) && text && !/^</.test(text) && close && /^<\//.test(close)) {
+      const name = (open.match(/^<\s*([a-zA-Z0-9-]+)/) || [])[1];
+      if (close.toLowerCase() === ('</' + String(name).toLowerCase() + '>')) {
+        out.push(open + text.trim() + close);
+        i += 2;
+        continue;
+      }
+    }
+    out.push(tokens[i]);
+  }
+  return out;
+}
+
+export function formatXml(xml, { minify = false } = {}) {
+  const src = String(xml == null ? '' : xml).replace(/\r\n?/g, '\n');
+  if (minify) return src.replace(/>\s+</g, '><').replace(/[ \t]{2,}/g, ' ').trim() + '\n';
+  const tokens = mergeInline(src.replace(/>\s+</g, '><').split(/(<[^>]+>)/).filter((t) => t.trim()));
+  let depth = 0;
+  const out = [];
+  for (const tok of tokens) {
+    if (/^<\//.test(tok)) { depth = Math.max(0, depth - 1); out.push('  '.repeat(depth) + tok); }
+    else if (/^</.test(tok)) {
+      out.push('  '.repeat(depth) + tok);
+      const complete = /^<([a-zA-Z0-9-]+)[^>]*>[\s\S]*<\/\1>$/.test(tok);
+      if (!complete && !/\/>$/.test(tok) && !/^<[?!]/.test(tok)) depth++;
+    } else out.push('  '.repeat(depth) + tok.trim());
+  }
+  return out.join('\n') + '\n';
+}
+
+export function formatCss(css, { minify = false } = {}) {
+  const src = String(css == null ? '' : css).replace(/\/\*[\s\S]*?\*\//g, '');
+  if (minify) return src.replace(/\s+/g, ' ').replace(/\s*([{};:,>+])\s*/g, '$1').replace(/;}/g, '}').trim() + '\n';
+  const flat = src.replace(/\s+/g, ' ').replace(/\s*{\s*/g, ' {\n').replace(/;\s*/g, ';\n').replace(/\s*}\s*/g, '\n}\n');
+  let depth = 0;
+  return flat.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    if (l.startsWith('}')) depth = Math.max(0, depth - 1);
+    // a declaration reads better with a space after the colon; selectors must keep theirs
+    const isDeclaration = !l.endsWith('{') && !l.startsWith('}') && !l.startsWith('@') && l.includes(':');
+    const body = isDeclaration ? l.replace(':', ': ') : l;
+    const line = '  '.repeat(depth) + body;
+    if (l.endsWith('{')) depth++;
+    return line;
+  }).join('\n') + '\n';
+}
+
+const SQL_BREAKS = ['FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'JOIN', 'UNION ALL', 'UNION', 'VALUES', 'SET', 'ON'];
+
+export function formatSql(sql, { minify = false } = {}) {
+  let t = String(sql == null ? '' : sql).replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  if (minify) return t + '\n';
+  t = t.replace(/\b(select|from|where|and|or|group by|order by|insert into|update|delete from|set|values|join|left join|right join|inner join|on|as|limit|offset|having|union all|union)\b/gi, (m) => m.toUpperCase());
+  for (const kw of SQL_BREAKS) t = t.replace(new RegExp(' ' + kw, 'g'), '\n' + kw);
+  return t.replace(/\n{2,}/g, '\n').trim() + '\n';
+}
+
+/* ---------- a small YAML reader and writer, enough for config files ---------- */
+
+function yamlScalar(raw) {
+  const t = String(raw).trim();
+  if (!t.length) return '';
+  if (t === 'null' || t === '~') return null;
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (/^-?\d+$/.test(t)) return parseInt(t, 10);
+  if (/^-?\d*\.\d+$/.test(t)) return parseFloat(t);
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) return t.slice(1, -1);
+  if (t.startsWith('[') && t.endsWith(']')) return t.slice(1, -1).split(',').map((v) => v.trim()).filter(Boolean).map(yamlScalar);
+  return t;
+}
+
+export function yamlParse(text) {
+  const lines = [];
+  for (const line of String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n')) {
+    if (!line.trim() || /^\s*#/.test(line) || /^---\s*$/.test(line)) continue;
+    lines.push({ indent: line.match(/^ */)[0].length, text: line.trim() });
+  }
+  let idx = 0;
+  const parseBlock = (indent) => {
+    if (idx >= lines.length) return null;
+    const isList = /^-(\s|$)/.test(lines[idx].text);
+    if (isList) {
+      const arr = [];
+      while (idx < lines.length && lines[idx].indent === indent && /^-(\s|$)/.test(lines[idx].text)) {
+        const rest = lines[idx].text.replace(/^-\s*/, '');
+        idx++;
+        if (!rest) arr.push(idx < lines.length && lines[idx].indent > indent ? parseBlock(lines[idx].indent) : null);
+        else if (/^[^:]+:\s?/.test(rest)) {
+          const obj = {};
+          const m = rest.match(/^([^:]+):\s*(.*)$/);
+          const key = String(yamlScalar(m[1]));
+          obj[key] = m[2] ? yamlScalar(m[2]) : (idx < lines.length && lines[idx].indent > indent ? parseBlock(lines[idx].indent) : null);
+          while (idx < lines.length && lines[idx].indent > indent) {
+            const mm = lines[idx].text.match(/^([^:]+):\s*(.*)$/);
+            if (!mm) { idx++; continue; }
+            const at = lines[idx].indent;
+            idx++;
+            obj[String(yamlScalar(mm[1]))] = mm[2] ? yamlScalar(mm[2]) : (idx < lines.length && lines[idx].indent > at ? parseBlock(lines[idx].indent) : null);
+          }
+          arr.push(obj);
+        } else arr.push(yamlScalar(rest));
+      }
+      return arr;
+    }
+    const obj = {};
+    while (idx < lines.length && lines[idx].indent === indent) {
+      const m = lines[idx].text.match(/^([^:]+):\s*(.*)$/);
+      if (!m) { idx++; continue; }
+      const at = lines[idx].indent;
+      idx++;
+      obj[String(yamlScalar(m[1]))] = m[2] ? yamlScalar(m[2]) : (idx < lines.length && lines[idx].indent > at ? parseBlock(lines[idx].indent) : null);
+    }
+    return obj;
+  };
+  return parseBlock(lines.length ? lines[0].indent : 0);
+}
+
+export function jsonToYaml(value, indent = 0) {
+  const pad = '  '.repeat(indent);
+  const needsQuote = (s) => /^$|^[\s]|[:#?*&!|>'"%@`{}[\],]|\s$|^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(s);
+  const scalar = (v) => {
+    if (v === null || v === undefined) return 'null';
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'number') return String(v);
+    const s = String(v);
+    return needsQuote(s) ? JSON.stringify(s) : s;
+  };
+  if (Array.isArray(value)) {
+    if (!value.length) return pad + '[]\n';
+    return value.map((v) => {
+      if (v && typeof v === 'object') return pad + '- ' + jsonToYaml(v, indent + 1).replace(/^\s+/, '');
+      return pad + '- ' + scalar(v) + '\n';
+    }).join('');
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (!keys.length) return pad + '{}\n';
+    return keys.map((k) => {
+      const v = value[k];
+      if (v && typeof v === 'object' && ((Array.isArray(v) && v.length) || (!Array.isArray(v) && Object.keys(v).length))) {
+        return pad + k + ':\n' + jsonToYaml(v, indent + 1);
+      }
+      if (Array.isArray(v)) return pad + k + ': []\n';
+      if (v && typeof v === 'object') return pad + k + ': {}\n';
+      return pad + k + ': ' + scalar(v) + '\n';
+    }).join('');
+  }
+  return pad + scalar(value) + '\n';
+}
+
+/* ---------- XML and JSON ---------- */
+
+export function xmlToJson(xml) {
+  const doc = new DOMParser().parseFromString(String(xml == null ? '' : xml), 'application/xml');
+  const err = doc.querySelector('parsererror');
+  if (err) throw new Error('That XML has a problem: ' + err.textContent.replace(/\s+/g, ' ').slice(0, 120));
+  const toValue = (el) => {
+    const obj = {};
+    for (const a of el.attributes) obj['@' + a.name] = a.value;
+    const kids = [...el.children];
+    if (!kids.length) {
+      const text = el.textContent.trim();
+      if (!Object.keys(obj).length) return text;
+      if (text) obj['#text'] = text;
+      return obj;
+    }
+    for (const kid of kids) {
+      const v = toValue(kid);
+      if (obj[kid.tagName] === undefined) obj[kid.tagName] = v;
+      else if (Array.isArray(obj[kid.tagName])) obj[kid.tagName].push(v);
+      else obj[kid.tagName] = [obj[kid.tagName], v];
+    }
+    return obj;
+  };
+  return { [doc.documentElement.tagName]: toValue(doc.documentElement) };
+}
+
+export function jsonToXml(value, rootName = 'root') {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const build = (name, v, indent) => {
+    const pad = '  '.repeat(indent);
+    if (v === null || v === undefined) return pad + '<' + name + '/>\n';
+    if (typeof v !== 'object') return pad + '<' + name + '>' + esc(v) + '</' + name + '>\n';
+    if (Array.isArray(v)) return v.map((item) => build(name, item, indent)).join('');
+    const attrs = Object.entries(v).filter(([k]) => k.startsWith('@')).map(([k, val]) => ' ' + k.slice(1) + '="' + esc(val) + '"').join('');
+    const inner = Object.entries(v).filter(([k]) => !k.startsWith('@'));
+    const textNode = inner.find(([k]) => k === '#text');
+    const kids = inner.filter(([k]) => k !== '#text');
+    if (!kids.length) return pad + '<' + name + attrs + '>' + (textNode ? esc(textNode[1]) : '') + '</' + name + '>\n';
+    return pad + '<' + name + attrs + '>\n' + kids.map(([k, val]) => build(k, val, indent + 1)).join('') + pad + '</' + name + '>\n';
+  };
+  const body = (value && typeof value === 'object' && !Array.isArray(value)) ? value : { [rootName]: value };
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + Object.entries(body).map(([k, v]) => build(k, v, 0)).join('');
+}
+
+/* ---------- JSON extras ---------- */
+
+export function jsonSortKeys(value) {
+  if (Array.isArray(value)) return value.map(jsonSortKeys);
+  if (value && typeof value === 'object') {
+    return Object.keys(value).sort((a, b) => a.localeCompare(b)).reduce((acc, k) => { acc[k] = jsonSortKeys(value[k]); return acc; }, {});
+  }
+  return value;
+}
+
+export function jsonFlatten(value, prefix = '', out = {}) {
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => jsonFlatten(v, prefix ? prefix + '[' + i + ']' : '[' + i + ']', out));
+    if (!value.length && prefix) out[prefix] = '[]';
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (!keys.length && prefix) out[prefix] = '{}';
+    for (const k of keys) jsonFlatten(value[k], prefix ? prefix + '.' + k : k, out);
+    return out;
+  }
+  out[prefix] = value;
+  return out;
 }
 
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {

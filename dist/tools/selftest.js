@@ -1007,6 +1007,7 @@ await test('dummy text and repetition finders', async () => {
   if (!lorem.startsWith('Lorem ipsum')) throw new Error('does not start with lorem ipsum');
   if (lorem.slice(0, 80).toLowerCase().split('lorem ipsum').length > 2) throw new Error('opening words repeated: ' + lorem.slice(0, 80));
   if (E.textStats(lorem).paragraphs !== 2) throw new Error('paragraph count ' + E.textStats(lorem).paragraphs);
+  if (E.loremIpsum({ paragraphs: 1, sentences: 2, startWithLorem: false }).toLowerCase().startsWith('lorem ipsum')) throw new Error('switch off still opened with lorem ipsum');
   const words = E.duplicateWords('the form form needs a photo and a photo and a signature');
   const photo = words.find(([w]) => w === 'photo');
   if (!photo || photo[1] !== 2) throw new Error('dupes ' + JSON.stringify(words));
@@ -1083,6 +1084,57 @@ await test('links get cleaned and taken apart', async () => {
   try { E.urlParse('not a link'); } catch { threw = true; }
   if (!threw) throw new Error('bad link did not raise a message');
   return '3 tracking parameters removed, 5 read back, bad link refused';
+});
+
+
+await test('code tidying indents html, css, sql, xml and yaml', async () => {
+  const html = E.formatHtml('<div><p>Hello</p><img src="a.png"></div>');
+  if (html !== '<div>\n  <p>Hello</p>\n  <img src="a.png">\n</div>\n') throw new Error('html: ' + JSON.stringify(html));
+  const css = E.formatCss('a{color:red;margin:0}');
+  if (!css.includes('a {\n  color: red;\n  margin: 0\n}')) throw new Error('css: ' + JSON.stringify(css));
+  const pseudo = E.formatCss('a:hover{color:red}');
+  if (!pseudo.includes('a:hover {')) throw new Error('pseudo selector broken: ' + JSON.stringify(pseudo));
+  const sql = E.formatSql('select id,name from forms where id=1 order by name');
+  if (!/^SELECT/.test(sql) || !sql.includes('\nFROM') || !sql.includes('\nWHERE') || !sql.includes('\nORDER BY')) throw new Error('sql: ' + JSON.stringify(sql));
+  const xml = E.formatXml('<a><b>1</b><c><d>2</d></c></a>');
+  if (xml !== '<a>\n  <b>1</b>\n  <c>\n    <d>2</d>\n  </c>\n</a>\n') throw new Error('xml: ' + JSON.stringify(xml));
+  const yaml = E.jsonToYaml(E.yamlParse('name: Arindam\ncount: 2\nlist:\n  - one\n  - two'));
+  if (!yaml.includes('name: Arindam') || !yaml.includes('  - one')) throw new Error('yaml: ' + JSON.stringify(yaml));
+  const squeezed = E.formatCss('a { color : red ; }', { minify: true });
+  if (squeezed !== 'a{color:red}\n') throw new Error('css minify: ' + JSON.stringify(squeezed));
+  return 'five languages formatted, CSS squeezed';
+});
+
+await test('yaml and json keep the same shape both ways', async () => {
+  const yaml = 'name: Arindam\nfee: 1200.50\npaid: true\nsteps:\n  - id: 1\n    what: photo\n  - id: 2\n    what: signature\nempty:\n';
+  const json = E.yamlParse(yaml);
+  if (json.name !== 'Arindam' || json.fee !== 1200.5 || json.paid !== true) throw new Error('scalars wrong: ' + JSON.stringify(json));
+  if (!Array.isArray(json.steps) || json.steps[1].what !== 'signature') throw new Error('list of maps wrong: ' + JSON.stringify(json.steps));
+  const back = E.yamlParse(E.jsonToYaml(json));
+  if (JSON.stringify(back) !== JSON.stringify(json)) throw new Error('round trip changed it: ' + JSON.stringify(back));
+  return 'scalars, numbers, booleans and a list of maps survive';
+});
+
+await test('xml and json convert both ways', async () => {
+  const xml = '<form id="12"><name>SSC GD</name><fee>100</fee><tag>a</tag><tag>b</tag></form>';
+  const json = E.xmlToJson(xml);
+  if (json.form['@id'] !== '12' || json.form.name !== 'SSC GD') throw new Error('xml to json: ' + JSON.stringify(json));
+  if (!Array.isArray(json.form.tag) || json.form.tag.length !== 2) throw new Error('repeated tags: ' + JSON.stringify(json.form.tag));
+  const back = E.xmlToXml ? E.xmlToXml(json) : E.jsonToXml(json);
+  if (!back.includes('<form id="12">') || !back.includes('<name>SSC GD</name>')) throw new Error('json to xml: ' + back);
+  let threw = false;
+  try { E.xmlToJson('<a><b></a>'); } catch { threw = true; }
+  if (!threw) throw new Error('broken XML was accepted');
+  return 'attributes, repeated tags and a broken document all handled';
+});
+
+await test('json keys can be sorted and flattened', async () => {
+  const value = { b: 1, a: { d: [1, 2], c: 'x' } };
+  const sorted = E.jsonSortKeys(value);
+  if (Object.keys(sorted)[0] !== 'a' || Object.keys(sorted.a)[0] !== 'c') throw new Error('sort: ' + JSON.stringify(sorted));
+  const flat = E.jsonFlatten(value);
+  if (flat['a.c'] !== 'x' || flat['a.d[1]'] !== 2 || flat.b !== 1) throw new Error('flatten: ' + JSON.stringify(flat));
+  return 'sorted keys and ' + Object.keys(flat).length + ' dotted keys';
 });
 
 const failed = out.filter((r) => !r.ok).length;
