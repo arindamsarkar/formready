@@ -2371,6 +2371,46 @@ await test('a link that pretends to be someone is called out', async () => {
   return bad.flags.length + ' flags on the fake, none on the plain link, ' + short.flags.length + ' on the shortener';
 });
 
+await test('the same words in more spellings', async () => {
+  const src = 'Hello World Again';
+  const want = { constant: 'HELLO_WORLD_AGAIN', dot: 'hello.world.again', path: 'hello/world/again', train: 'Hello-World-Again', snake: 'hello_world_again' };
+  for (const [mode, value] of Object.entries(want)) {
+    const got = E.changeCase(src, mode);
+    if (got !== value) throw new Error(mode + ' gave ' + got + ', expected ' + value);
+  }
+  return Object.keys(want).join(', ') + ' all correct';
+});
+
+await test('lines get trimmed and blank runs squeezed', async () => {
+  const src = '  a  \n\n\n\n  b\n\n  c  ';
+  const trimmed = E.lineOps(src, { mode: 'trim' }).split('\n');
+  if (trimmed[0] !== 'a' || trimmed[trimmed.length - 1] !== 'c') throw new Error('trim left "' + trimmed[0] + '" and "' + trimmed[trimmed.length - 1] + '"');
+  if (trimmed.some((l) => /^\s|\s$/.test(l))) throw new Error('some line still has spaces at the ends');
+  const collapsed = E.lineOps('one\n\n\n\n\ntwo', { mode: 'collapse' });
+  if (collapsed !== 'one\n\ntwo') throw new Error('collapse gave ' + JSON.stringify(collapsed));
+  return 'trim ' + trimmed.length + ' lines, collapse to ' + collapsed.split('\n').length + ' lines';
+});
+
+await test('HTML tags come off and entities come back', async () => {
+  const out = E.stripHtml('<p>Hello &amp; welcome</p><br>line two');
+  if (out.includes('<') || out.includes('&amp;')) throw new Error('tags or entities stayed: ' + out);
+  if (!out.includes('Hello & welcome')) throw new Error('the ampersand did not come back: ' + out);
+  if (!/line two/.test(out)) throw new Error('the second line was lost: ' + out);
+  return JSON.stringify(out.slice(0, 40));
+});
+
+await test('the post limit table counts what is left', async () => {
+  const short = E.postLimits('a'.repeat(100));
+  const x = short.find((p) => p.name.indexOf('X (Twitter)') === 0);
+  if (!x.fits || x.left !== 180) throw new Error('100 characters should leave 180 in an X post, got ' + JSON.stringify(x));
+  const long = E.postLimits('a'.repeat(300));
+  const x2 = long.find((p) => p.name.indexOf('X (Twitter)') === 0);
+  if (x2.fits || x2.over !== 20) throw new Error('300 characters should be 20 over an X post, got ' + JSON.stringify(x2));
+  const li = long.find((p) => p.name === 'LinkedIn post');
+  if (!li.fits) throw new Error('300 characters should still fit a LinkedIn post');
+  return '100 fits with 180 to spare, 300 is 20 over for X and fits LinkedIn';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

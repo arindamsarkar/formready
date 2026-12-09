@@ -1755,6 +1755,10 @@ export function changeCase(text, mode = 'upper') {
   if (mode === 'pascal') return tokens.map(capWord).join('');
   if (mode === 'snake') return tokens.map((w) => w.toLowerCase()).join('_');
   if (mode === 'kebab') return tokens.map((w) => w.toLowerCase()).join('-');
+  if (mode === 'constant') return tokens.map((w) => w.toUpperCase()).join('_');
+  if (mode === 'dot') return tokens.map((w) => w.toLowerCase()).join('.');
+  if (mode === 'path') return tokens.map((w) => w.toLowerCase()).join('/');
+  if (mode === 'train') return tokens.map(capWord).join('-');
   if (mode === 'alternating') { let i = 0; return t.replace(/[a-z\u00c0-\u024f]/gi, (c) => (i++ % 2 ? c.toUpperCase() : c.toLowerCase())); }
   if (mode === 'inverse') return t.replace(/[a-zA-Z\u00c0-\u024f]/g, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
   return t;
@@ -2269,6 +2273,14 @@ export function lineOps(text, { mode = 'none', width = 0 } = {}) {
     let n = 0;
     out = lines.map((l) => (l.trim() ? String(++n).padStart(pad, ' ') + '. ' + l : l));
   } else if (mode === 'trimend') out = trimEnds(lines);
+  else if (mode === 'trim') out = lines.map((l) => l.trim());
+  else if (mode === 'collapse') {
+    out = [];
+    for (const l of lines) {
+      if (!l.trim() && out.length && !out[out.length - 1].trim()) continue;
+      out.push(l);
+    }
+  }
   else if (mode === 'wrap') {
     const w = Math.max(10, Math.min(200, Number(width) || 72));
     out = [];
@@ -6123,4 +6135,31 @@ export function linkCheck(raw) {
     parts: parts.length,
     length: s.length,
   };
+}
+
+
+/* ---------------- Post length limits (B24) ---------------- */
+
+export const POST_LIMITS = [
+  { name: 'X (Twitter) post', limit: 280 },
+  { name: 'SMS as one message', limit: 160 },
+  { name: 'Search result description', limit: 160 },
+  { name: 'WhatsApp status text', limit: 700 },
+  { name: 'Instagram caption', limit: 2200 },
+  { name: 'LinkedIn post', limit: 3000 },
+  { name: 'YouTube title', limit: 100 },
+  { name: 'YouTube description', limit: 5000 },
+  { name: 'Facebook post', limit: 63206 },
+];
+
+export function postLimits(text) {
+  const chars = String(text == null ? '' : text).length;
+  return POST_LIMITS.map((p) => ({
+    name: p.name,
+    limit: p.limit,
+    chars,
+    fits: chars <= p.limit,
+    over: Math.max(0, chars - p.limit),
+    left: Math.max(0, p.limit - chars),
+  }));
 }

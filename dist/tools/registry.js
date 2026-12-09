@@ -1269,7 +1269,10 @@ export const tools = [
         { v: 'length', label: 'Sort shortest line first' }, { v: 'numeric', label: 'Sort by the number on each line' },
         { v: 'reverse', label: 'Turn the order around' }, { v: 'shuffle', label: 'Shuffle the lines' },
         { v: 'noblank', label: 'Drop blank lines' }, { v: 'number', label: 'Number the lines' },
-        { v: 'trimend', label: 'Strip spaces at the end of lines' }, { v: 'wrap', label: 'Wrap long lines' },
+        { v: 'trimend', label: 'Strip spaces at the end of lines' },
+        { v: 'trim', label: 'Trim spaces at both ends of each line' },
+        { v: 'collapse', label: 'Squeeze repeated blank lines into one' },
+        { v: 'wrap', label: 'Wrap long lines' },
       ] },
       { name: 'width', label: 'Wrap at (characters)', type: 'number', value: 72, min: 10, max: 200 },
     ],
@@ -1309,7 +1312,7 @@ export const tools = [
   /* ---------------- TEXT (B6) ---------------- */
   {
     slug: 'change-case', cat: 'text', name: 'Change the case of your text', nameBn: 'লেখার হাত বদলান', nameHi: 'लिखे का केस बदलें',
-    desc: 'Ten ways at once: UPPER, lower, Title Case, Sentence case, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg and iNVERSE.',
+    desc: 'Fourteen ways at once: UPPER, lower, Title Case, Sentence case, camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, dot.case, path/case, Train-Case, aLtErNaTiNg and iNVERSE.',
     descBn: 'একসাথে দশ রকম: বড় হাত, ছোট হাত, শিরোনাম, বাক্য, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg আর উল্টো হাত।',
     descHi: 'एक साथ दस तरह: बड़े अक्षर, छोटे अक्षर, शीर्षक, वाक्य, camelCase, PascalCase, snake_case, kebab-case, aLtErNaTiNg और उलटा।',
     accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your text',
@@ -1318,7 +1321,9 @@ export const tools = [
       { name: 'mode', label: 'Change to', type: 'select', value: 'upper', options: [
         { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' },
         { v: 'sentence', label: 'Sentence case' }, { v: 'camel', label: 'camelCase' }, { v: 'pascal', label: 'PascalCase' },
-        { v: 'snake', label: 'snake_case' }, { v: 'kebab', label: 'kebab-case' }, { v: 'alternating', label: 'aLtErNaTiNg' }, { v: 'inverse', label: 'iNVERSE the case' },
+        { v: 'snake', label: 'snake_case' }, { v: 'kebab', label: 'kebab-case' }, { v: 'constant', label: 'CONSTANT_CASE' },
+        { v: 'dot', label: 'dot.case' }, { v: 'path', label: 'path/case' }, { v: 'train', label: 'Train-Case' },
+        { v: 'alternating', label: 'aLtErNaTiNg' }, { v: 'inverse', label: 'iNVERSE the case' },
       ] },
     ],
     async run({ opts }) {
@@ -1403,6 +1408,9 @@ export const tools = [
         'Lines: ' + st.lines + ' (' + st.nonEmptyLines + ' with something on them)',
         'Reading time: about ' + st.readMinutes + ' min',
         'Speaking time: about ' + st.speakMinutes + ' min',
+        '',
+        'How it fits the usual limits:',
+        ...E.postLimits(src).map((p) => '- ' + p.name + ' (' + p.limit + '): ' + (p.fits ? 'fits, ' + p.left + ' to spare' : p.over + ' over')),
       ];
       const blob = E.toBlob(new TextEncoder().encode(rows.join('\n') + '\n'), 'text/plain');
       return [out('text-counts.txt', blob, st.words + (st.words === 1 ? ' word' : ' words') + ' · ' + E.fmtKB(blob.size))];
@@ -1484,6 +1492,7 @@ export const tools = [
         { v: 'smart', label: 'Use curly quotes and dashes' }, { v: 'straight', label: 'Use plain quotes and dashes' },
         { v: 'spaces', label: 'Squeeze double spaces' }, { v: 'oneLine', label: 'Join everything into one line' },
         { v: 'invisible', label: 'Remove invisible characters' }, { v: 'show', label: 'Show the spaces and line ends' },
+        { v: 'html', label: 'Take the HTML tags off' },
         { v: 'slug', label: 'Make a web address slug' }, { v: 'dupes', label: 'Find words used more than once' },
         { v: 'phrases', label: 'Find phrases that repeat' },
       ] },
@@ -1499,6 +1508,7 @@ export const tools = [
       else if (opts.mode === 'oneLine') { name = 'one-line.txt'; body = E.tidySpaces(src, { removeBreaks: true }) + '\n'; note = 'line breaks removed'; }
       else if (opts.mode === 'invisible') { name = 'cleaned.txt'; body = E.stripInvisible(src); note = 'invisible characters removed'; }
       else if (opts.mode === 'show') { name = 'whitespace.txt'; body = E.showWhitespace(src); note = 'spaces shown as dots, line ends as paragraph marks'; }
+      else if (opts.mode === 'html') { name = 'no-tags.txt'; body = E.stripHtml(src); note = 'tags removed, entities turned back into characters'; }
       else if (opts.mode === 'slug') { name = 'slug.txt'; body = E.slugify(src) + '\n'; note = 'ready to use in a link'; }
       else if (opts.mode === 'dupes') {
         const rows = E.duplicateWords(src);
