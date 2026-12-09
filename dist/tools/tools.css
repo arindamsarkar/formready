@@ -139,3 +139,8 @@
 @media (max-width: 520px) { .timerdisplay { font-size: 46px; } }
 
 .timerpane[hidden] { display: none; }
+.searchwrap{padding:2px 6px 8px}
+.searchwrap input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13px;background:var(--paper);color:var(--ink)}
+.searchwrap input:focus{outline:2px solid #bfe0d7;outline-offset:1px}
+.hubsearch{padding:0 0 14px;max-width:420px}
+.nohits{margin:8px 10px}

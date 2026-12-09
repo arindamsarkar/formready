@@ -8,19 +8,19 @@ const UI = {
     noFiles: 'Add a file first.', addFirst: 'Add your files above to start.', privacy: 'Files are processed in this browser. Nothing is uploaded.',
     notice: 'Official notice', openNotice: 'Open notice', verified: 'Checked', back: 'Back to FormReady', crop: 'Drag a box on the photo to choose the crop.',
     cropNone: 'No crop selected yet - the whole photo will be used.', size: 'Size', warn: 'Note', how: 'How it works',
-    redactHint: 'Drag a box over what you want to hide.' },
+    redactHint: 'Drag a box over what you want to hide.', findTool: 'Find a tool', noToolMatch: 'No tool matches that. Try another word.' },
   bn: { tagline: 'ফ্রি ব্রাউজার টুল। ফাইল ডিভাইস ছাড়ে না।', allTools: 'সব টুল', pick: 'ফাইল বাছুন', drop: 'এখানে ফাইল ছাড়ুন', or: 'বা টেনে এনে ছাড়ুন',
     run: 'চালান', running: 'কাজ চলছে…', results: 'ফলাফল', download: 'ডাউনলোড', downloadAll: 'সব ZIP-এ ডাউনলোড', remove: 'সরান', clear: 'সব সরান',
     noFiles: 'আগে একটা ফাইল দিন।', addFirst: 'শুরু করতে উপরে ফাইল দিন।', privacy: 'ফাইল এই ব্রাউজারেই প্রসেস হয়। কিছুই আপলোড হয় না।',
     notice: 'সরকারি বিজ্ঞপ্তি', openNotice: 'বিজ্ঞপ্তি খুলুন', verified: 'যাচাই', back: 'FormReady-তে ফিরুন', crop: 'ছবির উপর বক্স টেনে ক্রপ বাছুন।',
     cropNone: 'কোনো ক্রপ বাছা হয়নি - পুরো ছবি নেওয়া হবে।', size: 'সাইজ', warn: 'খেয়াল রাখুন', how: 'কীভাবে কাজ করে',
-    redactHint: 'যেটা ঢাকতে চান তার উপর বক্স টানুন।' },
+    redactHint: 'যেটা ঢাকতে চান তার উপর বক্স টানুন।', findTool: 'টুল খুঁজুন', noToolMatch: 'এই শব্দে কোনো টুল মেলেনি। অন্য শব্দ লিখুন।' },
   hi: { tagline: 'फ्री ब्राउज़र टूल। फ़ाइल डिवाइस से बाहर नहीं जाती।', allTools: 'सारे टूल', pick: 'फ़ाइल चुनें', drop: 'यहाँ फ़ाइल छोड़ें', or: 'या खींचकर छोड़ें',
     run: 'चलाएँ', running: 'काम चल रहा है…', results: 'नतीजे', download: 'डाउनलोड', downloadAll: 'सब ZIP में डाउनलोड', remove: 'हटाएँ', clear: 'सब हटाएँ',
     noFiles: 'पहले फ़ाइल दें।', addFirst: 'शुरू करने के लिए ऊपर फ़ाइल दें।', privacy: 'फ़ाइल इसी ब्राउज़र में बनती है। कुछ अपलोड नहीं होता।',
     notice: 'सरकारी सूचना', openNotice: 'सूचना खोलें', verified: 'जाँचा', back: 'FormReady पर वापस', crop: 'तस्वीर पर बॉक्स खींचकर क्रॉप चुनें।',
     cropNone: 'कोई क्रॉप नहीं चुना - पूरी तस्वीर लगेगी।', size: 'साइज़', warn: 'ध्यान दें', how: 'यह कैसे काम करता है',
-    redactHint: 'जो छिपाना है उस पर बॉक्स खींचें।' },
+    redactHint: 'जो छिपाना है उस पर बॉक्स खींचें।', findTool: 'टूल खोजें', noToolMatch: 'इस शब्द से कोई टूल नहीं मिला। दूसरा शब्द लिखें।' },
 };
 let lang = new URLSearchParams(location.search).get('lang') || localStorage.getItem('fr-lang') || 'en';
 if (['en', 'bn', 'hi'].includes(new URLSearchParams(location.search).get('lang'))) localStorage.setItem('fr-lang', new URLSearchParams(location.search).get('lang'));
@@ -53,6 +53,12 @@ function sidebar() {
     };
     nav.parentNode.insertBefore(tg, nav);
   }
+  const box = el('div', 'searchwrap');
+  const search = el('input');
+  search.type = 'search'; search.id = 'navsearch'; search.placeholder = t('findTool');
+  search.setAttribute('aria-label', t('findTool'));
+  box.append(search);
+  nav.append(box);
   const all = el('a', 'navlink' + (currentSlug() ? '' : ' active'), t('allTools'));
   all.href = 'index.html';
   nav.append(all);
@@ -62,9 +68,33 @@ function sidebar() {
       const a = el('a', 'navlink' + (currentSlug() === tool.slug ? ' active' : ''), localName(tool));
       a.href = tool.slug + '.html';
       a.onclick = (e) => { e.preventDefault(); go(tool.slug); };
+      a.dataset.words = (localName(tool) + ' ' + localDesc(tool)).toLowerCase();
       nav.append(a);
     }
   }
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    let lastCat = null;
+    let catHas = false;
+    for (const node of [...nav.children]) {
+      if (node.classList.contains('navcat')) {
+        if (lastCat) lastCat.style.display = catHas ? '' : 'none';
+        lastCat = node; catHas = false;
+        if (!q) node.style.display = '';
+      } else if (node.classList.contains('navlink')) {
+        const hit = !q || (node.dataset.words || '').includes(q);
+        node.style.display = hit ? '' : 'none';
+        if (hit && q) { shown++; catHas = true; }
+      }
+    }
+    if (lastCat) lastCat.style.display = !q || catHas ? '' : 'none';
+    if (q) all.style.display = 'none';
+    else all.style.display = '';
+    const old = nav.querySelector('.nohits');
+    if (old) old.remove();
+    if (q && !shown) nav.append(el('p', 'nohits fine', t('noToolMatch')));
+  };
 }
 
 function go(slug) {
@@ -91,6 +121,12 @@ function hub() {
   const intro = el('div', 'hubintro');
   intro.append(el('h1', null, 'Free file tools'), el('p', null, t('tagline')));
   main.append(intro);
+  const searchWrap = el('div', 'searchwrap hubsearch');
+  const search = el('input');
+  search.type = 'search'; search.id = 'hubsearch'; search.placeholder = t('findTool');
+  search.setAttribute('aria-label', t('findTool'));
+  searchWrap.append(search);
+  main.append(searchWrap);
   const pick = el('div', 'drop suggestdrop');
   pick.append(el('p', 'muted', 'Drop any file here and I will suggest the tools that fit.'));
   const btn = el('button', 'primary', t('pick'));
@@ -130,7 +166,23 @@ function hub() {
     }
     sec.append(grid); main.append(sec);
   }
-  main.append(privacyBox());
+  const noHits = el('p', 'nohits fine', t('noToolMatch'));
+  noHits.style.display = 'none';
+  main.append(noHits, privacyBox());
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    for (const sec of main.querySelectorAll('.hubsec')) {
+      let any = false;
+      for (const card of sec.querySelectorAll('.card')) {
+        const hit = !q || (card.textContent || '').toLowerCase().includes(q);
+        card.style.display = hit ? '' : 'none';
+        if (hit) { any = true; shown++; }
+      }
+      sec.style.display = any ? '' : 'none';
+    }
+    noHits.style.display = q && !shown ? '' : 'none';
+  };
 }
 
 function fileRow(f, i) {
