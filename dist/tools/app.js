@@ -277,7 +277,7 @@ function mountPdfRedact(container) {
     layer.innerHTML = '';
     for (const b of state.pdfBoxes.filter((x) => x.page === page)) {
       const d = el('div', 'cropbox');
-      Object.assign(d.style, { left: (b.x / ptPerPx) + 'px', top: (b.y / ptPerPx) + 'px', width: (b.w / ptPerPx) + 'px', height: (b.h / ptPerPx) + 'px', background: 'rgba(0,0,0,.8)', borderColor: '#000' });
+      Object.assign(d.style, { left: (b.x / ptPerPx) + 'px', top: (b.y / ptPerPx) + 'px', width: (b.w / ptPerPx) + 'px', height: (b.h / ptPerPx) + 'px', background: '#000000', borderColor: '#000' });
       layer.append(d);
     }
     const n = state.pdfBoxes.filter((x) => x.page === page).length;
@@ -305,7 +305,7 @@ function mountPdfRedact(container) {
 
   let start = null, live = null;
   const toLocal = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) }; };
-  stage.onpointerdown = (e) => { start = toLocal(e); live = el('div', 'cropbox'); live.style.background = 'rgba(0,0,0,.8)'; live.style.borderColor = '#000'; layer.append(live); };
+  stage.onpointerdown = (e) => { start = toLocal(e); live = el('div', 'cropbox'); live.style.background = '#000000'; live.style.borderColor = '#000'; layer.append(live); };
   stage.onpointermove = (e) => {
     if (!start || !live) return;
     const p = toLocal(e);
