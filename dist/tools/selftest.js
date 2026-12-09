@@ -498,6 +498,71 @@ await test('flatten a filled pdf form', async () => {
   return '1 field flattened, 0 left';
 });
 
+
+await test('header, footer and today\'s date stamped', async () => {
+  const b = await E.stampHeaderFooter(pdf3, { headerLeft: 'Arindam Sarkar', footerRight: 'Billing', addDate: true });
+  const text = await E.pdfToText(b);
+  if (!text.includes('Arindam Sarkar')) throw new Error('header missing');
+  if (!text.includes('Billing')) throw new Error('footer missing');
+  const flat = text.replace(/\s+/g, '');
+  const expected = E.formatDate(new Date());
+  if (!flat.includes(expected)) throw new Error('date ' + expected + ' missing');
+  return 'header, footer and ' + expected + ' all on the page';
+});
+
+await test('bates numbers run AS-0005 to AS-0007', async () => {
+  const b = await E.batesNumbers(pdf3, { prefix: 'AS-', start: 5, digits: 4 });
+  const text = await E.pdfToText(b);
+  if (!text.includes('AS-0005') || !text.includes('AS-0007')) throw new Error('numbering wrong');
+  return 'AS-0005 through AS-0007';
+});
+
+await test('redaction really removes the text', async () => {
+  const before = await E.pdfPagesText(pdf3);
+  if (!before[0].includes('Alpha')) throw new Error('fixture has no text');
+  const r = await E.redactPdf(pdf3, { boxes: [{ page: 1, x: 40, y: 40, w: 300, h: 120 }], dpi: 96 });
+  if (r.pages !== 3) throw new Error('pages ' + r.pages);
+  const after = await E.pdfPagesText(r.bytes);
+  if (after.some((t) => t.includes('Alpha'))) throw new Error('text still readable');
+  return '3 pages rebuilt, no text left underneath';
+});
+
+await test('compare two PDFs finds the extra page', async () => {
+  const same = await E.comparePdfs(pdf3, pdf3);
+  if (same.differing !== 0) throw new Error('same file shows ' + same.differing + ' diffs');
+  const r = await E.comparePdfs(pdf3, pdf2);
+  if (r.pagesA !== 3 || r.pagesB !== 2) throw new Error('counts ' + r.pagesA + '/' + r.pagesB);
+  if (r.differing !== 3) throw new Error('diffs ' + r.differing);
+  if (!r.report.includes('Page 3')) throw new Error('report does not name the page');
+  return 'identical file 0 diffs, changed file 3 diffs';
+});
+
+await test('inspector reads pages, words and fonts', async () => {
+  const r = await E.inspectPdf(pdf3);
+  if (r.pages !== 3) throw new Error('pages ' + r.pages);
+  if (r.words < 6) throw new Error('words ' + r.words);
+  if (!r.report.includes('PDF version')) throw new Error('no version line');
+  return r.pages + ' pages · ' + r.words + ' words · fonts: ' + (r.fonts.join(', ') || 'none');
+});
+
+await test('pictures come out of a PDF', async () => {
+  const pdf = await E.imagesToPdf([{ canvas: photoCanvas() }], { pageSize: 'a4' });
+  const imgs = await E.extractPdfImages(new Uint8Array(pdf));
+  if (!imgs.length) throw new Error('no images found');
+  const head = imgs[0].bytes.slice(0, 3);
+  const jpeg = head[0] === 0xff && head[1] === 0xd8;
+  if (!jpeg && imgs[0].type !== 'image/png') throw new Error('bad output type');
+  return imgs.length + ' image(s), first ' + imgs[0].name + ' ' + E.fmtKB(imgs[0].bytes.length);
+});
+
+await test('PDF to WebP works', async () => {
+  const out = await E.pdfToImages(pdf2, { dpi: 96, format: 'image/webp', pages: [1] });
+  if (out.length !== 1) throw new Error('count ' + out.length);
+  if (out[0].blob.type !== 'image/webp') throw new Error('type ' + out[0].blob.type);
+  if (!out[0].name.endsWith('.webp')) throw new Error('name ' + out[0].name);
+  return out[0].name + ' · ' + E.fmtKB(out[0].blob.size);
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

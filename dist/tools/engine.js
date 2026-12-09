@@ -209,7 +209,8 @@ export async function pdfToImages(bytes, { dpi = 150, format = 'image/jpeg', qua
   const scale = dpi / 72;
   const { pages: rendered } = await renderPdfPages(bytes, { scale, pages, onPage });
   const out = [];
-  for (const p of rendered) out.push({ name: 'page-' + String(p.page).padStart(2, '0') + (format === 'image/png' ? '.png' : '.jpg'), blob: await canvasToBlob(p.canvas, format, quality), page: p.page });
+  const ext = format === 'image/png' ? '.png' : format === 'image/webp' ? '.webp' : '.jpg';
+  for (const p of rendered) out.push({ name: 'page-' + String(p.page).padStart(2, '0') + ext, blob: await canvasToBlob(p.canvas, format, quality), page: p.page });
   return out;
 }
 
@@ -619,6 +620,264 @@ export async function stampImageOnPdf(bytes, image, { page = 'last', corner = 'b
     p.drawImage(emb, { x, y, width: w, height: h });
   }
   return doc.save();
+}
+
+/* ---------- B2: stamps, redaction, inspectors ---------- */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatDate(d = new Date(), fmt = 'dd-mm-yyyy') {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(d.getFullYear());
+  const mon = MONTHS[d.getMonth()];
+  return fmt === 'dd/mm/yyyy' ? `${dd}/${mm}/${yyyy}`
+    : fmt === 'dd Mon yyyy' ? `${dd} ${mon} ${yyyy}`
+    : fmt === 'Mon dd, yyyy' ? `${mon} ${dd}, ${yyyy}`
+    : `${dd}-${mm}-${yyyy}`;
+}
+
+export async function stampHeaderFooter(bytes, { headerLeft = '', headerRight = '', footerLeft = '', footerRight = '', addDate = false, dateFormat = 'dd-mm-yyyy', size = 9, skipFirst = false } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  const date = addDate ? formatDate(new Date(), dateFormat) : '';
+  const m = 36;
+  const col = L.rgb(0.22, 0.22, 0.22);
+  doc.getPages().forEach((page, i) => {
+    if (skipFirst && i === 0) return;
+    const { width, height } = page.getSize();
+    const put = (text, right, top) => {
+      if (!text) return;
+      const tw = font.widthOfTextAtSize(text, size);
+      page.drawText(text, { x: right ? width - m - tw : m, y: top ? height - m : m, size, font, color: col });
+    };
+    let hr = headerRight, fr = footerRight;
+    if (date) {
+      if (!hr) hr = date;
+      else if (!fr) fr = date;
+      else fr = fr + '  \u00b7  ' + date;
+    }
+    put(headerLeft, false, true);
+    put(hr, true, true);
+    put(footerLeft, false, false);
+    put(fr, true, false);
+  });
+  return doc.save();
+}
+
+export async function batesNumbers(bytes, { prefix = '', suffix = '', start = 1, digits = 6, position = 'bottom-right', size = 9, skipFirst = false } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  const m = 36;
+  doc.getPages().forEach((page, i) => {
+    if (skipFirst && i === 0) return;
+    const { width, height } = page.getSize();
+    const label = prefix + String(start + i).padStart(digits, '0') + suffix;
+    const tw = font.widthOfTextAtSize(label, size);
+    const x = position.includes('left') ? m : position.includes('right') ? width - m - tw : (width - tw) / 2;
+    const y = position.startsWith('top') ? height - m : m;
+    page.drawText(label, { x, y, size, font, color: L.rgb(0.1, 0.1, 0.1) });
+  });
+  return doc.save();
+}
+
+/* Real redaction: every page is rendered, the boxes are burnt into the picture, and the
+   PDF is rebuilt from pictures, so the hidden words are not sitting underneath as text. */
+export async function redactPdf(bytes, { boxes = [], dpi = 150, pages = null } = {}) {
+  if (!boxes.length) throw new Error('Draw at least one box over the part you want to hide.');
+  const scale = dpi / 72;
+  const { pages: rendered } = await renderPdfPages(bytes, { scale, pages });
+  const doc = await L.PDFDocument.create();
+  for (const p of rendered) {
+    const wPt = p.canvas.width / scale, hPt = p.canvas.height / scale;
+    const ctx = p.canvas.getContext('2d');
+    ctx.fillStyle = '#000000';
+    for (const b of boxes) {
+      if (b.page && b.page !== p.page) continue;
+      ctx.fillRect(b.x * scale, b.y * scale, b.w * scale, b.h * scale);
+    }
+    const jpg = await canvasToBlob(p.canvas, 'image/jpeg', 0.92);
+    const emb = await doc.embedJpg(await toBytes(jpg));
+    const page = doc.addPage([wPt, hPt]);
+    page.drawImage(emb, { x: 0, y: 0, width: wPt, height: hPt });
+  }
+  const out = await doc.save();
+  return { bytes: out, pages: rendered.length, boxes: boxes.length };
+}
+
+export async function pdfPagesText(bytes) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const out = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const content = await page.getTextContent();
+    out.push(content.items.map((i) => i.str).join(' ').replace(/\s+/g, ' ').trim());
+  }
+  await doc.destroy();
+  return out;
+}
+
+export async function comparePdfs(aBytes, bBytes) {
+  const [a, b] = [await pdfPagesText(aBytes), await pdfPagesText(bBytes)];
+  const lines = [];
+  const max = Math.max(a.length, b.length);
+  const diffs = [];
+  for (let i = 0; i < max; i++) {
+    const at = a[i], bt = b[i];
+    if (at == null) diffs.push({ page: i + 1, kind: 'only in second file' });
+    else if (bt == null) diffs.push({ page: i + 1, kind: 'only in first file' });
+    else if (at !== bt) {
+      const aw = at.split(' '), bw = bt.split(' ');
+      let first = 0;
+      while (first < aw.length && first < bw.length && aw[first] === bw[first]) first++;
+      let tail = 0;
+      while (tail < aw.length - first && tail < bw.length - first && aw[aw.length - 1 - tail] === bw[bw.length - 1 - tail]) tail++;
+      const aMid = aw.slice(first, aw.length - tail).join(' ');
+      const bMid = bw.slice(first, bw.length - tail).join(' ');
+      diffs.push({ page: i + 1, kind: 'text differs', a: aMid.slice(0, 220), b: bMid.slice(0, 220) });
+    }
+  }
+  lines.push('First file: ' + a.length + ' page(s)');
+  lines.push('Second file: ' + b.length + ' page(s)');
+  lines.push(diffs.length ? diffs.length + ' page(s) differ' : 'The text on every page matches.');
+  for (const d of diffs) {
+    lines.push('');
+    lines.push('Page ' + d.page + ': ' + d.kind);
+    if (d.a != null) lines.push('  first file : ' + (d.a || '(nothing here)'));
+    if (d.b != null) lines.push('  second file: ' + (d.b || '(nothing here)'));
+  }
+  lines.push('');
+  lines.push('This compares the text, not the look. A changed logo or a moved picture will not show up here.');
+  return { report: lines.join('\n'), differing: diffs.length, pagesA: a.length, pagesB: b.length };
+}
+
+export async function inspectPdf(bytes) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  const pdfjsDoc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const header = String.fromCharCode(...bytes.slice(0, 8)).replace(/\s+$/, '');
+  const sizes = new Map();
+  const fonts = new Set();
+  let words = 0, chars = 0;
+  const images = [];
+  for (let n = 1; n <= pdfjsDoc.numPages; n++) {
+    const page = await pdfjsDoc.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const key = Math.round(vp.width) + ' x ' + Math.round(vp.height) + ' pt';
+    sizes.set(key, (sizes.get(key) || 0) + 1);
+    const tc = await page.getTextContent();
+    for (const st of Object.values(tc.styles || {})) if (st.fontFamily) fonts.add(st.fontFamily);
+    const text = tc.items.map((i) => i.str).join(' ');
+    const w = text.trim() ? text.trim().split(/\s+/).length : 0;
+    words += w; chars += text.length;
+  }
+  await pdfjsDoc.destroy();
+  for (const page of doc.getPages()) {
+    const res = page.node.Resources();
+    const xo = res && res.lookup(L.PDFName.of('XObject'), L.PDFDict);
+    if (!xo) continue;
+    for (const [, ref] of xo.entries()) {
+      const s = doc.context.lookup(ref);
+      if (!s || !s.dict) continue;
+      const sub = s.dict.get(L.PDFName.of('Subtype'));
+      if (!sub || sub.toString() !== '/Image') continue;
+      const f = s.dict.get(L.PDFName.of('Filter'));
+      const filter = f ? (f.toString().replace(/[[\]/]/g, '')) : 'none';
+      const w = s.dict.get(L.PDFName.of('Width'));
+      const h = s.dict.get(L.PDFName.of('Height'));
+      images.push((w ? w.toString() : '?') + ' x ' + (h ? h.toString() : '?') + ' · ' + filter);
+    }
+  }
+  const meta = {
+    Title: doc.getTitle(), Author: doc.getAuthor(), Subject: doc.getSubject(),
+    Keywords: doc.getKeywords(), Creator: doc.getCreator(), Producer: doc.getProducer(),
+  };
+  let attachments = 0;
+  try {
+    const names = doc.catalog.lookup(L.PDFName.of('Names'), L.PDFDict);
+    const ef = names && names.lookup(L.PDFName.of('EmbeddedFiles'), L.PDFDict);
+    if (ef) { const arr = ef.lookup(L.PDFName.of('Names'), L.PDFArray); if (arr) attachments = Math.floor(arr.size() / 2); }
+  } catch {}
+  const lines = [];
+  lines.push('Pages: ' + doc.getPageCount());
+  lines.push('File size: ' + fmtKB(bytes.length));
+  lines.push('PDF version: ' + (header.startsWith('%PDF-') ? header.slice(5) : 'unknown'));
+  lines.push('Encrypted: ' + (doc.isEncrypted ? 'yes' : 'no'));
+  lines.push('Words: ' + words + ' · characters: ' + chars);
+  lines.push('');
+  lines.push('Page sizes:');
+  for (const [k, v] of sizes) lines.push('  ' + k + ' (' + v + ' page' + (v === 1 ? '' : 's') + ')');
+  lines.push('');
+  lines.push('Fonts used: ' + (fonts.size ? [...fonts].join(', ') : 'none found (the pages may be pictures)'));
+  lines.push('');
+  lines.push('Pictures: ' + images.length);
+  for (const i of images.slice(0, 20)) lines.push('  ' + i);
+  if (images.length > 20) lines.push('  ... and ' + (images.length - 20) + ' more');
+  lines.push('');
+  lines.push('Attachments: ' + attachments);
+  lines.push('');
+  lines.push('Document properties:');
+  for (const [k, v] of Object.entries(meta)) lines.push('  ' + k + ': ' + (v && String(v).trim() ? String(v) : '(empty)'));
+  return { report: lines.join('\n'), pages: doc.getPageCount(), images: images.length, words, fonts: [...fonts] };
+}
+
+export async function extractPdfImages(bytes) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const out = [];
+  const seen = new Set();
+  let pageNo = 0;
+  for (const page of doc.getPages()) {
+    pageNo++;
+    const res = page.node.Resources();
+    const xo = res && res.lookup(L.PDFName.of('XObject'), L.PDFDict);
+    if (!xo) continue;
+    let k = 0;
+    for (const [, ref] of xo.entries()) {
+      const s = doc.context.lookup(ref);
+      if (!s || !s.dict) continue;
+      const sub = s.dict.get(L.PDFName.of('Subtype'));
+      if (!sub || sub.toString() !== '/Image') continue;
+      k++;
+      const key = ref.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const raw = s.contents;
+      if (!raw || !raw.length) continue;
+      const f = s.dict.get(L.PDFName.of('Filter'));
+      const filter = f ? f.toString() : '';
+      const W = s.dict.get(L.PDFName.of('Width'));
+      const H = s.dict.get(L.PDFName.of('Height'));
+      const width = W ? +W.toString() : 0, height = H ? +H.toString() : 0;
+      const tag = 'p' + pageNo + '-image' + k;
+      try {
+        if (filter.includes('DCTDecode')) {
+          out.push({ name: tag + '.jpg', bytes: raw, type: 'image/jpeg' });
+        } else if (filter.includes('FlateDecode') && width && height) {
+          const ds = new DecompressionStream('deflate');
+          const buf = await new Response(new Blob([raw]).stream().pipeThrough(ds)).arrayBuffer();
+          const px = new Uint8Array(buf);
+          const cs = s.dict.get(L.PDFName.of('ColorSpace'));
+          let csName = cs ? cs.toString() : '/DeviceRGB';
+          let n = csName.includes('Gray') ? 1 : csName.includes('CMYK') ? 4 : 3;
+          const c = canvas(width, height, '#ffffff');
+          const ctx = c.getContext('2d');
+          const imgData = ctx.createImageData(width, height);
+          const need = width * height * n;
+          if (px.length >= need) {
+            for (let i = 0, j = 0; i < width * height; i++) {
+              const o = i * n;
+              let r, g, b;
+              if (n === 1) { r = g = b = px[o]; }
+              else if (n === 4) { const cc = px[o] / 255, m = px[o + 1] / 255, y = px[o + 2] / 255, kk = px[o + 3] / 255; r = 255 * (1 - cc) * (1 - kk); g = 255 * (1 - m) * (1 - kk); b = 255 * (1 - y) * (1 - kk); }
+              else { r = px[o]; g = px[o + 1]; b = px[o + 2]; }
+              imgData.data[j++] = r; imgData.data[j++] = g; imgData.data[j++] = b; imgData.data[j++] = 255;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            out.push({ name: tag + '.png', bytes: await toBytes(await canvasToBlob(c, 'image/png')), type: 'image/png' });
+          }
+        }
+      } catch {}
+    }
+  }
+  return out;
 }
 
 /* ---------- synthetic sample files (for "try a sample") ---------- */

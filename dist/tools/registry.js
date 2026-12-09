@@ -223,18 +223,21 @@ export const tools = [
     },
   },
   {
-    slug: 'pdf-to-jpg', cat: 'pdf', name: 'PDF to JPG', nameBn: 'PDF থেকে JPG', nameHi: 'PDF से JPG',
-    desc: 'Turn PDF pages into images, or a ZIP of images.',
-    descBn: 'PDF-এর পাতা ছবিতে, বা ছবিগুলোর ZIP।',
-    descHi: 'PDF के पन्ने तस्वीरों में, या तस्वीरों की ZIP।',
+    slug: 'pdf-to-jpg', cat: 'pdf', name: 'PDF to images (JPG, PNG, WebP)', nameBn: 'PDF থেকে ছবি (JPG, PNG, WebP)', nameHi: 'PDF से तस्वीरें (JPG, PNG, WebP)',
+    desc: 'Turn PDF pages into images, or a ZIP of images. One page at high resolution makes a clean screenshot.',
+    descBn: 'PDF-এর পাতা ছবিতে, বা ছবিগুলোর ZIP। একটি পাতা বেশি রেজোলিউশনে নিলে পরিষ্কার স্ক্রিনশট হয়।',
+    descHi: 'PDF के पन्ने तस्वीरों में, या तस्वीरों की ZIP। एक पन्ना ज़्यादा रेज़ोल्यूशन पर साफ़ स्क्रीनशॉट देता है।',
     accept: 'application/pdf', multiple: false,
     fields: [
-      { name: 'dpi', label: 'Resolution', type: 'select', value: '150', options: [{ v: '96', label: '96 dpi (screen)' }, { v: '150', label: '150 dpi' }, { v: '200', label: '200 dpi (sharp)' }] },
-      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: [{ v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }] },
+      { name: 'dpi', label: 'Resolution', type: 'select', value: '150', options: [{ v: '96', label: '96 dpi (screen)' }, { v: '150', label: '150 dpi' }, { v: '200', label: '200 dpi (sharp)' }, { v: '300', label: '300 dpi (print, or a screenshot)' }] },
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: [{ v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }, { v: 'image/webp', label: 'WebP' }] },
+      { name: 'pages', label: 'Pages (blank for all)', type: 'text', placeholder: 'e.g. 1 or 1-3,5' },
     ],
     async run({ files, opts, log }) {
       const f = files[0]; const bytes = await E.toBytes(f);
-      const imgs = await E.pdfToImages(bytes, { dpi: +opts.dpi, format: opts.format, onPage: (n, t) => log(`Page ${n} of ${t}`) });
+      const total = await E.pdfPageCount(bytes);
+      const list = opts.pages && opts.pages.trim() ? E.parseRanges(opts.pages, total).flatMap((r) => { const a = []; for (let i = r.from; i <= r.to; i++) a.push(i); return a; }) : null;
+      const imgs = await E.pdfToImages(bytes, { dpi: +opts.dpi, format: opts.format, pages: list, onPage: (n, t) => log(`Page ${n} of ${t}`) });
       const res = imgs.map((i) => out(i.name, i.blob, E.fmtKB(i.blob.size)));
       if (res.length > 1) {
         const entries = [];
@@ -666,6 +669,131 @@ export const tools = [
       const note = r.fields ? r.fields + ' form fields flattened · ' + E.fmtKB(r.bytes.length) : 'No form fields found, saved as it was';
       return [pdfBytes(r.bytes, E.baseName(f.name) + '-flat.pdf', note)];
     },
+  },
+  {
+    slug: 'pdf-header-footer', cat: 'pdf', name: 'Header, footer and date', nameBn: 'হেডার, ফুটার ও তারিখ', nameHi: 'हेडर, फ़ुटर और तारीख़',
+    desc: 'Print a line at the top or bottom of every page, with the date if you want it.',
+    descBn: 'প্রতিটি পাতার উপরে বা নিচে এক লাইন ছাপুন, চাইলে তারিখসহ।',
+    descHi: 'हर पन्ने के ऊपर या नीचे एक पंक्ति छापें, चाहें तो तारीख़ के साथ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'headerLeft', label: 'Header, left', type: 'text', placeholder: 'e.g. Arindam Sarkar' },
+      { name: 'headerRight', label: 'Header, right', type: 'text', placeholder: 'e.g. Billing sheet' },
+      { name: 'footerLeft', label: 'Footer, left', type: 'text', placeholder: 'e.g. Internal' },
+      { name: 'footerRight', label: 'Footer, right', type: 'text', placeholder: 'e.g. Page' },
+      { name: 'addDate', label: 'Add today\'s date', type: 'select', value: 'no', options: [{ v: 'no', label: 'No' }, { v: 'yes', label: 'Yes, in the top right' }] },
+      { name: 'dateFormat', label: 'Date format', type: 'select', value: 'dd-mm-yyyy', options: [{ v: 'dd-mm-yyyy', label: '09-12-2026' }, { v: 'dd/mm/yyyy', label: '09/12/2026' }, { v: 'dd Mon yyyy', label: '09 Dec 2026' }, { v: 'Mon dd, yyyy', label: 'Dec 09, 2026' }] },
+      { name: 'size', label: 'Text size', type: 'number', value: 9 },
+      { name: 'skipFirst', label: 'Leave the first page alone', type: 'select', value: 'no', options: [{ v: 'no', label: 'No' }, { v: 'yes', label: 'Yes' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.stampHeaderFooter(await E.toBytes(f), {
+        headerLeft: opts.headerLeft, headerRight: opts.headerRight, footerLeft: opts.footerLeft, footerRight: opts.footerRight,
+        addDate: opts.addDate === 'yes', dateFormat: opts.dateFormat, size: +opts.size || 9, skipFirst: opts.skipFirst === 'yes',
+      });
+      const n = await E.pdfPageCount(bytes);
+      return [pdfBytes(bytes, E.baseName(f.name) + '-headed.pdf', (n === 1 ? '1 page' : n + ' pages') + ' stamped · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-bates', cat: 'pdf', name: 'Bates numbering', nameBn: 'বেটস নম্বরিং', nameHi: 'बेट्स नंबरिंग',
+    desc: 'Put the same running number on every page, the way law firms and records offices do.',
+    descBn: 'প্রতিটি পাতায় একই ধরনের ক্রমিক নম্বর দিন, আইন সংস্থা বা রেকর্ড অফিসের মতো।',
+    descHi: 'हर पन्ने पर एक जैसा चलता नंबर लगाएँ, जैसे वकील और रिकॉर्ड दफ़्तर करते हैं।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'prefix', label: 'Before the number', type: 'text', placeholder: 'e.g. AS-' },
+      { name: 'suffix', label: 'After the number', type: 'text', placeholder: 'e.g. -2026' },
+      { name: 'start', label: 'Start at', type: 'number', value: 1 },
+      { name: 'digits', label: 'Digits', type: 'select', value: '6', options: [{ v: '4', label: '4 (0001)' }, { v: '6', label: '6 (000001)' }, { v: '8', label: '8 (00000001)' }] },
+      { name: 'position', label: 'Where', type: 'select', value: 'bottom-right', options: [{ v: 'bottom-right', label: 'Bottom right' }, { v: 'bottom-left', label: 'Bottom left' }, { v: 'bottom-center', label: 'Bottom centre' }, { v: 'top-right', label: 'Top right' }] },
+      { name: 'size', label: 'Text size', type: 'number', value: 9 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.batesNumbers(await E.toBytes(f), { prefix: opts.prefix, suffix: opts.suffix, start: +opts.start || 1, digits: +opts.digits, position: opts.position, size: +opts.size || 9 });
+      const n = await E.pdfPageCount(bytes);
+      const last = (opts.prefix || '') + String((+opts.start || 1) + n - 1).padStart(+opts.digits, '0') + (opts.suffix || '');
+      return [pdfBytes(bytes, E.baseName(f.name) + '-bates.pdf', 'last number ' + last + ' · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-redact', cat: 'pdf', name: 'Black out parts of a PDF', nameBn: 'PDF-এর অংশ কালো করুন', nameHi: 'PDF का हिस्सा काला करें',
+    desc: 'Draw a box over anything private and the words underneath are gone for good, not just covered.',
+    descBn: 'যা গোপন তার উপর বক্স আঁকুন, নিচের লেখা চিরতরে চলে যায়, শুধু ঢাকা পড়ে না।',
+    descHi: 'जो गोपनीय है उस पर बॉक्स बनाएँ, नीचे का लिखा हमेशा के लिए चला जाता है, सिर्फ़ ढकता नहीं।',
+    accept: 'application/pdf', multiple: false, custom: 'pdfredact',
+    warn: 'Redacting turns the pages into pictures so the hidden words cannot be copied back out. Keep your original file; the text in the new file cannot be searched or selected.',
+    fields: [
+      { name: 'dpi', label: 'Sharpness', type: 'select', value: '150', options: [{ v: '150', label: '150 dpi (normal)' }, { v: '200', label: '200 dpi (sharper, bigger file)' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const boxes = (opts.boxes || []).filter((b) => b.w > 2 && b.h > 2);
+      const r = await E.redactPdf(await E.toBytes(f), { boxes, dpi: +opts.dpi || 150 });
+      return [pdfBytes(r.bytes, E.baseName(f.name) + '-redacted.pdf', (r.boxes === 1 ? '1 box' : r.boxes + ' boxes') + ' burnt in over ' + (r.pages === 1 ? '1 page' : r.pages + ' pages') + ' · ' + E.fmtKB(r.bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-compare', cat: 'pdf', name: 'Compare two PDFs', nameBn: 'দুটি PDF মিলিয়ে দেখুন', nameHi: 'दो PDF मिलाएँ',
+    desc: 'Check whether two versions of a document say the same thing, page by page.',
+    descBn: 'একটি নথির দুটি সংস্করণ একই কথা বলে কি না, পাতা ধরে ধরে দেখুন।',
+    descHi: 'किसी दस्तावेज़ के दो संस्करण एक जैसी बात कहते हैं या नहीं, पन्ने दर पन्ने देखें।',
+    accept: 'application/pdf', multiple: true,
+    fields: [],
+    warn: 'This compares the text. A changed picture, logo or signature will not show up here.',
+    async run({ files }) {
+      if (files.length !== 2) throw new Error('Add exactly two PDFs to compare.');
+      const r = await E.comparePdfs(await E.toBytes(files[0]), await E.toBytes(files[1]));
+      const blob = E.toBlob(new TextEncoder().encode(r.report), 'text/plain');
+      return [out('comparison.txt', blob, (r.differing ? r.differing + ' page(s) differ' : 'no differences') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'pdf-inspector', cat: 'pdf', name: 'What is inside this PDF', nameBn: 'এই PDF-এ কী আছে', nameHi: 'इस PDF में क्या है',
+    desc: 'Page count, size, version, fonts, pictures, word count, attachments and document properties.',
+    descBn: 'পাতার সংখ্যা, মাপ, সংস্করণ, ফন্ট, ছবি, শব্দসংখ্যা, সংযুক্তি ও নথির তথ্য।',
+    descHi: 'पन्नों की गिनती, साइज़, वर्शन, फ़ॉन्ट, तस्वीरें, शब्द संख्या, अटैचमेंट और दस्तावेज़ की जानकारी।',
+    accept: 'application/pdf', multiple: false,
+    fields: [],
+    async run({ files }) {
+      const f = files[0];
+      const r = await E.inspectPdf(await E.toBytes(f));
+      const blob = E.toBlob(new TextEncoder().encode(r.report), 'text/plain');
+      return [out(E.baseName(f.name) + '-report.txt', blob, r.pages + ' pages · ' + r.words + ' words · ' + r.images + ' pictures')];
+    },
+  },
+  {
+    slug: 'pdf-extract-images', cat: 'pdf', name: 'Take the pictures out of a PDF', nameBn: 'PDF থেকে ছবি বের করুন', nameHi: 'PDF से तस्वीरें निकालें',
+    desc: 'Pull every picture out of a PDF as a separate image file.',
+    descBn: 'PDF-এর প্রতিটি ছবি আলাদা ফাইলে বের করুন।',
+    descHi: 'PDF की हर तस्वीर अलग फ़ाइल में निकालें।',
+    accept: 'application/pdf', multiple: false,
+    fields: [],
+    warn: 'Pictures saved as JPEG come out exactly as they went in. Pictures saved as raw or compressed bitmaps are rebuilt as PNG and may look slightly different.',
+    async run({ files, log }) {
+      const f = files[0];
+      log('Looking through the pages…');
+      const imgs = await E.extractPdfImages(await E.toBytes(f));
+      if (!imgs.length) throw new Error('No pictures found in this PDF. Text and drawn shapes do not count as pictures.');
+      const res = imgs.map((i) => out(i.name, E.toBlob(i.bytes, i.type), E.fmtKB(i.bytes.length)));
+      if (res.length > 1) {
+        const entries = [];
+        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
+        const zip = E.zipFiles(entries);
+        res.push(out(E.baseName(f.name) + '-images.zip', E.toBlob(zip, 'application/zip'), res.length + ' images zipped · ' + E.fmtKB(zip.length)));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'pdf-present', cat: 'pdf', name: 'Show a PDF full screen', nameBn: 'PDF পুরো পর্দায় দেখান', nameHi: 'PDF पूरी स्क्रीन पर दिखाएँ',
+    desc: 'Read a PDF like a slideshow, one page at a time, with the arrow keys.',
+    descBn: 'PDF স্লাইডশোর মতো পড়ুন, একবারে এক পাতা, তীর চিহ্ন দিয়ে।',
+    descHi: 'PDF को स्लाइड शो की तरह पढ़ें, एक बार में एक पन्ना, तीर कुंजियों से।',
+    accept: 'application/pdf', multiple: false, custom: 'present', noRun: true,
+    fields: [],
   },
   /* ---------------- FILES (B3) ---------------- */
   {

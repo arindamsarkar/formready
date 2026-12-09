@@ -69,7 +69,7 @@ function sidebar() {
 
 function go(slug) {
   history.pushState({}, '', slug ? slug + '.html' : 'index.html');
-  state.files = []; state.slots = {}; state.cropRect = null; state.results = [];
+  state.files = []; state.slots = {}; state.cropRect = null; state.results = []; state.pdfBoxes = [];
   render();
 }
 
@@ -253,6 +253,120 @@ function mountRedact(container) {
   img.src = URL.createObjectURL(f);
 }
 
+function mountPdfRedact(container) {
+  const hint = el('p', 'muted', 'Drag a box over anything private. Use the arrows to move between pages.');
+  container.append(hint);
+  const f = state.files[0];
+  if (!f) { hint.textContent = t('addFirst'); return; }
+  state.pdfBoxes = state.pdfBoxes || [];
+  let page = 1, total = 0, ptPerPx = 1;
+  const bar = el('div', 'pdfbar');
+  const prev = el('button', 'secondary', '\u25c0');
+  const next = el('button', 'secondary', '\u25b6');
+  const count = el('span', 'fine', '');
+  const clear = el('button', 'linkbtn', 'Clear boxes');
+  bar.append(prev, count, next, clear);
+  const stage = el('div', 'cropstage');
+  const canvas = el('canvas'); canvas.className = 'cropcanvas';
+  const layer = el('div', 'cropstage'); layer.style.position = 'absolute'; layer.style.inset = '0'; layer.style.pointerEvents = 'none';
+  stage.append(canvas, layer);
+  container.append(bar, stage);
+  clear.onclick = () => { state.pdfBoxes = state.pdfBoxes.filter((b) => b.page !== page); draw(); };
+
+  const draw = () => {
+    layer.innerHTML = '';
+    for (const b of state.pdfBoxes.filter((x) => x.page === page)) {
+      const d = el('div', 'cropbox');
+      Object.assign(d.style, { left: (b.x / ptPerPx) + 'px', top: (b.y / ptPerPx) + 'px', width: (b.w / ptPerPx) + 'px', height: (b.h / ptPerPx) + 'px', background: 'rgba(0,0,0,.8)', borderColor: '#000' });
+      layer.append(d);
+    }
+    const n = state.pdfBoxes.filter((x) => x.page === page).length;
+    hint.textContent = n ? (n === 1 ? '1 box' : n + ' boxes') + ' on this page. Total: ' + state.pdfBoxes.length + '.' : 'Drag a box over anything private.';
+  };
+
+  const render = async () => {
+    count.textContent = 'Page ' + page + ' of ' + total;
+    const bytes = await E.toBytes(f);
+    const first = await E.renderPdfPages(bytes, { scale: 1, pages: [page] });
+    const ptWidth = first.pages[0].canvas.width;
+    const target = Math.min(520, container.clientWidth || 520);
+    const again = await E.renderPdfPages(bytes, { scale: Math.min(3, target / ptWidth), pages: [page] });
+    const c = again.pages[0].canvas;
+    canvas.width = c.width; canvas.height = c.height;
+    canvas.getContext('2d').drawImage(c, 0, 0);
+    ptPerPx = ptWidth / c.width;
+    draw();
+  };
+
+  E.toBytes(f).then((bytes) => E.pdfPageCount(bytes)).then((n) => { total = n; return render(); }).catch((e) => { hint.textContent = 'Could not read this PDF: ' + e.message; });
+
+  prev.onclick = () => { if (page > 1) { page--; render(); } };
+  next.onclick = () => { if (page < total) { page++; render(); } };
+
+  let start = null, live = null;
+  const toLocal = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) }; };
+  stage.onpointerdown = (e) => { start = toLocal(e); live = el('div', 'cropbox'); live.style.background = 'rgba(0,0,0,.8)'; live.style.borderColor = '#000'; layer.append(live); };
+  stage.onpointermove = (e) => {
+    if (!start || !live) return;
+    const p = toLocal(e);
+    Object.assign(live.style, { left: Math.min(start.x, p.x) + 'px', top: Math.min(start.y, p.y) + 'px', width: Math.abs(p.x - start.x) + 'px', height: Math.abs(p.y - start.y) + 'px' });
+  };
+  stage.onpointerup = (e) => {
+    if (!start || !live) return;
+    const p = toLocal(e);
+    const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y);
+    const w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+    start = null; live.remove(); live = null;
+    if (w < 4 || h < 4) return;
+    state.pdfBoxes.push({ page, x: x * ptPerPx, y: y * ptPerPx, w: w * ptPerPx, h: h * ptPerPx });
+    draw();
+  };
+}
+
+function mountPresent(container) {
+  const hint = el('p', 'muted', 'Pick a PDF, then use the arrow keys or the buttons. F goes full screen, Esc comes back.');
+  const pick = el('button', 'primary', t('pick'));
+  const input = el('input'); input.type = 'file'; input.accept = 'application/pdf'; input.hidden = true;
+  pick.onclick = () => input.click();
+  const bar = el('div', 'pdfbar');
+  const prev = el('button', 'secondary', '\u25c0');
+  const next = el('button', 'secondary', '\u25b6');
+  const count = el('span', 'fine', '');
+  const full = el('button', 'secondary', 'Full screen');
+  bar.append(prev, count, next, full);
+  const stage = el('div', 'presentstage');
+  const img = el('img'); img.className = 'presentimg'; img.alt = 'PDF page';
+  stage.append(img);
+  container.append(hint, pick, input, bar, stage);
+  let pages = [], page = 1;
+  const show = () => {
+    if (!pages.length) return;
+    img.src = pages[page - 1];
+    count.textContent = 'Page ' + page + ' of ' + pages.length;
+  };
+  const step = (d) => { const n = page + d; if (n >= 1 && n <= pages.length) { page = n; show(); } };
+  prev.onclick = () => step(-1);
+  next.onclick = () => step(1);
+  full.onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen?.(); };
+  input.onchange = async () => {
+    const f = input.files[0]; if (!f) return;
+    hint.textContent = 'Opening ' + f.name + '…';
+    try {
+      const bytes = await E.toBytes(f);
+      const { pages: rendered } = await E.renderPdfPages(bytes, { scale: 1.6 });
+      pages = await Promise.all(rendered.map(async (p) => URL.createObjectURL(await E.canvasToBlob(p.canvas, 'image/jpeg', 0.9))));
+      page = 1; show();
+      hint.textContent = f.name + ' · ' + pages.length + ' pages. Arrow keys move, F is full screen.';
+    } catch (e) { hint.textContent = 'Could not open this PDF: ' + e.message; }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (!pages.length) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') step(1);
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(-1);
+    if (e.key === 'f' || e.key === 'F') full.click();
+  });
+}
+
 function privacyBox() { const p = el('div', 'privacybar'); p.append(el('span', null, '◈ ' + t('privacy'))); return p; }
 
 function render() {
@@ -269,6 +383,7 @@ function render() {
   main.append(head);
 
   const panel = el('div', 'panel');
+  if (tool.custom === 'present') { main.append(panel); mountPresent(panel); main.append(privacyBox()); return; }
   if (tool.slots) {
     for (const s of tool.slots) {
       const box = el('div', 'slot');
@@ -307,6 +422,7 @@ function render() {
   }
   if (tool.custom === 'crop') { const c = el('div'); panel.append(c); mountCrop(c); }
   if (tool.custom === 'redact') { const c = el('div'); panel.append(c); mountRedact(c); }
+  if (tool.custom === 'pdfredact') { const c = el('div'); panel.append(c); mountPdfRedact(c); }
 
   if (tool.fields && tool.fields.length) {
     const form = el('div', 'fields');
@@ -350,6 +466,7 @@ async function doRun(tool) {
   if (tool.textInput) { const ta = document.querySelector('[name=text]'); opts.text = ta ? ta.value : ''; }
   if (tool.custom === 'crop') opts.cropRect = state.cropRect;
   if (tool.custom === 'redact') opts.boxes = state.boxes || [];
+  if (tool.custom === 'pdfredact') opts.boxes = state.pdfBoxes || [];
   state.busy = true; status.textContent = t('running');
   const log = (m) => { status.textContent = m; };
   try {
@@ -376,7 +493,8 @@ async function thumb(blob) {
     await new Promise((r) => { img.onload = r; img.onerror = r; });
     return img;
   }
-  return el('div', 'thumb icon', 'ZIP');
+  const ext = (blob.type.split('/')[1] || 'file').toUpperCase();
+  return el('div', 'thumb icon', blob.type.includes('zip') ? 'ZIP' : ext === 'PLAIN' ? 'TXT' : ext.slice(0, 4));
 }
 
 async function showResults(list) {
