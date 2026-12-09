@@ -4663,6 +4663,15 @@ export function moneyCalc(mode, o = {}) {
       working = 'Conversion rate = people who did it ÷ visitors × 100.';
       break;
     }
+    case 'tip': {
+      const bill = b16num(o.bill, 'the bill amount'), pct = o.rate === '' || o.rate == null ? 10 : b16num(o.rate, 'the tip percent');
+      const people = Math.max(1, Math.round(o.people ? b16num(o.people, 'how many people') : 1));
+      const tip = (bill * pct) / 100, total = bill + tip;
+      rows.push(['Bill', b16inr(bill)], ['Tip at ' + b16pct(pct), b16inr(tip)], ['Total to pay', b16inr(total)]);
+      if (people > 1) rows.push(['Split between ' + people, b16inr(total / people) + ' each']);
+      working = 'Tip = bill × percent ÷ 100. Total = bill + tip. Split divides the total by the number of people.';
+      break;
+    }
     case 'commission': {
       const sale = b16num(o.amount, 'the sale amount'), rate = b16num(o.rate, 'the commission percent');
       const fee = (sale * rate) / 100;
@@ -4760,6 +4769,15 @@ export function savingsCalc(mode, o = {}) {
       working = 'Value = monthly × ((1 + i) ^ months - 1) ÷ i × (1 + i), where i is the yearly rate ÷ 12 ÷ 100. It is an estimate: real returns move up and down.';
       break;
     }
+    case 'cagr': {
+      const start = b16num(o.start, 'the money at the start'), end = b16num(o.end, 'the money at the end'), yrs = b16num(o.years, 'the years');
+      if (start <= 0) throw new Error('The starting amount has to be more than zero.');
+      if (yrs <= 0) throw new Error('The years have to be more than zero.');
+      const rate = (Math.pow(end / start, 1 / yrs) - 1) * 100;
+      rows.push(['Money at the start', b16inr(start)], ['Money at the end', b16inr(end)], ['Years', String(yrs)], ['Growth a year', b16pct(rate)], ['Money made', b16inr(end - start)]);
+      working = 'Growth a year = ((end ÷ start) to the power of 1 ÷ years, minus 1) × 100. This is the steady yearly rate that would take you from the first amount to the second.';
+      break;
+    }
     case 'inflation': {
       const amount = b16num(o.amount, 'the amount'), r = b16num(o.rate, 'the inflation rate'), t = b16num(o.years, 'the years');
       const future = amount * Math.pow(1 + r / 100, t);
@@ -4836,6 +4854,18 @@ export function healthCalc(mode, o = {}) {
       const base = (male ? 50 : 45.5) + 2.3 * (cm / 2.54 - 60);
       rows.push(['Height', b16r(cm, 1) + ' cm'], ['A rough ideal weight', b16r(base, 1) + ' kg'], ['A usual range', b16r(base * 0.9, 1) + ' kg to ' + b16r(base * 1.1, 1) + ' kg']);
       working = 'A rough guide for adults: 50 kg (45.5 kg for women) plus 2.3 kg for each inch over 5 feet. Muscle, frame and age all matter, so treat it as a pointer only.';
+      break;
+    }
+    case 'pace': {
+      const km = b16num(o.distance, 'the distance in km'), mins = b16num(o.minutes, 'the time in minutes');
+      if (km <= 0) throw new Error('The distance has to be more than zero.');
+      if (mins <= 0) throw new Error('The time has to be more than zero.');
+      const perKm = mins / km;
+      const mm = Math.floor(perKm), ss = Math.round((perKm - mm) * 60);
+      const speed = km / (mins / 60);
+      const per5k = perKm * 5;
+      rows.push(['Distance', b16r(km, 2) + ' km'], ['Time', b16r(mins, 2) + ' minutes'], ['Pace for each km', mm + ' min ' + String(ss).padStart(2, '0') + ' sec'], ['Speed', b16r(speed, 2) + ' km an hour'], ['At this pace, 5 km takes', Math.floor(per5k) + ' min ' + String(Math.round((per5k - Math.floor(per5k)) * 60)).padStart(2, '0') + ' sec']);
+      working = 'Pace = time ÷ distance. Speed = distance ÷ time in hours.';
       break;
     }
     case 'age': {
@@ -4995,6 +5025,26 @@ export function mathCalc(mode, o = {}) {
       working = 'The remainder is what is left after taking the second number out as many whole times as possible.';
       break;
     }
+    case 'ratio': {
+      const a = b16num(o.a, 'the first number'), b = b16num(o.b, 'the second number');
+      if (!b) throw new Error('The second number cannot be zero.');
+      const g = (x, y) => (y ? g(y, x % y) : x);
+      const whole = Math.abs(a) >= 1 && Math.abs(b) >= 1 && Number.isInteger(a) && Number.isInteger(b);
+      const gcd = whole ? g(Math.abs(a), Math.abs(b)) || 1 : 0;
+      rows.push(['Ratio', b16r(a, 4) + ' to ' + b16r(b, 4)], ['As a decimal', String(b16r(a / b, 6))]);
+      if (whole) rows.push(['Simplest whole numbers', (a / gcd) + ' : ' + (b / gcd)]);
+      rows.push(['For every 100 on the first', String(b16r((b / a) * 100, 2)) + ' on the second']);
+      working = 'A ratio compares two amounts. Dividing both by their largest common divisor gives the smallest whole numbers.';
+      break;
+    }
+    case 'proportion': {
+      const a = b16num(o.a, 'the first number'), b = b16num(o.b, 'the second number'), c = b16num(o.c, 'the third number');
+      if (!a) throw new Error('The first number cannot be zero.');
+      const x = (b * c) / a;
+      rows.push(['If ' + b16r(a, 4) + ' gives ' + b16r(b, 4), 'then ' + b16r(c, 4) + ' gives ' + b16r(x, 4)], ['The missing number', String(b16r(x, 6))]);
+      working = 'When two pairs are in the same proportion, the missing number = second × third ÷ first.';
+      break;
+    }
     case 'golden': {
       const a = b16num(o.a, 'the first number'), b = b16num(o.b, 'the second number');
       if (!b) throw new Error('The second number cannot be zero.');
@@ -5002,6 +5052,107 @@ export function mathCalc(mode, o = {}) {
       const off = (Math.abs(ratio - golden) / golden) * 100;
       rows.push(['Ratio', String(b16r(ratio, 6))], ['Golden ratio', String(b16r(golden, 6))], ['Difference', b16pct(off)], ['Verdict', off < 2 ? 'close to the golden ratio' : 'not close to the golden ratio']);
       working = 'The golden ratio is about 1.618034. A ratio within 2% of it is called close here.';
+      break;
+    }
+    default:
+      throw new Error('Pick what to work out first.');
+  }
+  return { rows: rows.map(([k, v]) => [k, String(v)]), working };
+}
+
+const b17ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const b17tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const b17under100 = (n) => (n < 20 ? b17ones[n] : b17tens[Math.floor(n / 10)] + (n % 10 ? ' ' + b17ones[n % 10] : ''));
+const b17under1000 = (n) => {
+  const h = Math.floor(n / 100), rest = n % 100;
+  return (h ? b17ones[h] + ' hundred' + (rest ? ' ' : '') : '') + (rest ? b17under100(rest) : '');
+};
+export function numberWords(n, indian = true) {
+  n = Math.round(n);
+  if (n < 0) throw new Error('Use a number of zero or more.');
+  if (n > 99999999999) throw new Error('That number is too big for this tool.');
+  if (n === 0) return 'zero';
+  const units = indian ? [[10000000, 'crore'], [100000, 'lakh'], [1000, 'thousand']] : [[1000000000, 'billion'], [1000000, 'million'], [1000, 'thousand']];
+  const parts = [];
+  let left = n;
+  for (const [size, name] of units) {
+    const q = Math.floor(left / size);
+    if (q > 0) { parts.push((q < 1000 ? b17under1000(q) : numberWords(q, indian)) + ' ' + name); left -= q * size; }
+  }
+  if (left > 0) parts.push(b17under1000(left));
+  return parts.join(' ');
+}
+
+const b17romanPairs = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+export function toRoman(n) {
+  n = Math.round(n);
+  if (n < 1 || n > 3999) throw new Error('Roman numerals here go from 1 to 3999.');
+  let out = '', left = n;
+  for (const [v, sym] of b17romanPairs) { while (left >= v) { out += sym; left -= v; } }
+  return out;
+}
+export function fromRoman(text) {
+  const s = String(text || '').trim().toUpperCase();
+  if (!/^[IVXLCDM]+$/.test(s)) throw new Error('That does not look like a roman numeral.');
+  const val = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = val[s[i]], next = val[s[i + 1]] || 0;
+    total += cur < next ? -cur : cur;
+  }
+  if (toRoman(total) !== s) throw new Error('"' + s + '" is not written the usual way.');
+  return total;
+}
+
+export function everydayNumbers(mode, o = {}) {
+  const rows = [];
+  let working = '';
+  switch (mode) {
+    case 'roman': {
+      const raw = String(o.num || '').trim();
+      if (!raw) throw new Error('Put a number or a roman numeral in first.');
+      if (/^\d+$/.test(raw)) {
+        const n = Number(raw);
+        rows.push(['Number', String(n)], ['In roman numerals', toRoman(n)]);
+        working = 'Roman numerals build from 1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4 and 1, taking the biggest that still fits each time.';
+      } else {
+        const n = fromRoman(raw);
+        rows.push(['Roman numerals', raw.toUpperCase()], ['As a number', String(n)]);
+        working = 'A smaller symbol in front of a bigger one is taken away; otherwise the symbols are added up.';
+      }
+      break;
+    }
+    case 'words': {
+      const raw = String(o.num || '').trim().replace(/,/g, '');
+      if (!/^-?\d+$/.test(raw)) throw new Error('Put a whole number in first, like 125000.');
+      const n = Number(raw);
+      const indian = o.sys !== 'intl';
+      rows.push(['Number', n.toLocaleString(indian ? 'en-IN' : 'en-US')], ['In words', numberWords(n, indian).replace(/^./, (c) => c.toUpperCase())]);
+      working = indian ? 'Read in the Indian way: thousand, lakh, then crore.' : 'Read in the international way: thousand, million, then billion.';
+      break;
+    }
+    case 'aspect': {
+      const w = b16num(o.w, 'the width'), h = b16num(o.h, 'the height');
+      if (w <= 0 || h <= 0) throw new Error('Width and height both have to be more than zero.');
+      const g = (x, y) => (y ? g(y, x % y) : x);
+      const div = g(Math.round(w), Math.round(h)) || 1;
+      const simple = Math.round(w) / div + ':' + Math.round(h) / div;
+      const ratio = w / h;
+      const common = [[1, 1], [4, 3], [3, 2], [16, 9], [21, 9], [5, 4], [9, 16], [3, 4], [2, 3], [9, 21]];
+      let near = '';
+      for (const [a, b] of common) if (Math.abs(ratio - a / b) / (a / b) < 0.01) near = a + ':' + b;
+      rows.push(['Size', Math.round(w) + ' by ' + Math.round(h)], ['Ratio', simple], ['As a decimal', String(b16r(ratio, 4))], ['Well known ratio', near || 'none of the usual ones']);
+      if (w > h) rows.push(['Landscape or portrait', 'landscape']); else if (h > w) rows.push(['Landscape or portrait', 'portrait']); else rows.push(['Landscape or portrait', 'square']);
+      working = 'The ratio is the width and the height divided by the largest number that goes into both. A well known ratio is one within 1% of 16:9, 4:3, 3:2, 21:9, 5:4, 1:1 or their portrait turns.';
+      break;
+    }
+    case 'printsize': {
+      const pw = b16num(o.pxw, 'the width in pixels'), ph = b16num(o.pxh, 'the height in pixels'), dpi = b16num(o.dpi, 'the dots per inch');
+      if (pw <= 0 || ph <= 0) throw new Error('The pixel sizes have to be more than zero.');
+      if (dpi <= 0) throw new Error('The dots per inch have to be more than zero.');
+      const iw = pw / dpi, ih = ph / dpi;
+      rows.push(['Pixels', Math.round(pw) + ' by ' + Math.round(ph)], ['At ' + b16r(dpi, 0) + ' dots an inch', b16r(iw, 2) + ' by ' + b16r(ih, 2) + ' inches'], ['In centimetres', b16r(iw * 2.54, 2) + ' by ' + b16r(ih * 2.54, 2) + ' cm'], ['Pixels for a 10 cm wide print', Math.round((10 / 2.54) * dpi) + ' pixels wide'], ['Pixels for a 15 cm wide print', Math.round((15 / 2.54) * dpi) + ' pixels wide']);
+      working = 'Inches = pixels ÷ dots per inch. Centimetres = inches × 2.54. For print, 300 dots an inch is the usual standard.';
       break;
     }
     default:

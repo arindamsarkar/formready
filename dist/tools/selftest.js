@@ -1848,6 +1848,77 @@ await test('quadratic roots, fractions, powers, logs, remainders', async () => {
   return 'roots, 3/4, 1024, log 3, remainder 2, golden ratio all right';
 });
 
+await test('tip and split a bill', async () => {
+  const r = E.moneyCalc('tip', { bill: 1200, rate: 10, people: 4 });
+  if (r.rows[1][1] !== 'Rs 120.00') throw new Error('tip ' + r.rows[1][1]);
+  if (r.rows[2][1] !== 'Rs 1,320.00') throw new Error('total ' + r.rows[2][1]);
+  if (r.rows[3][1] !== 'Rs 330.00 each') throw new Error('split ' + r.rows[3][1]);
+  const one = E.moneyCalc('tip', { bill: 500, rate: 0, people: 1 });
+  if (one.rows.length !== 3) throw new Error('a single payer got a split row');
+  return 'tip 120, total 1320, 330 each';
+});
+
+await test('growth a year between two amounts', async () => {
+  const r = E.savingsCalc('cagr', { start: 100000, end: 200000, years: 5 });
+  if (r.rows[3][1] !== '14.87%') throw new Error('cagr ' + r.rows[3][1]);
+  let threw = false;
+  try { E.savingsCalc('cagr', { start: 0, end: 100, years: 5 }); } catch { threw = true; }
+  if (!threw) throw new Error('a zero start was accepted');
+  return 'doubling in five years reads 14.87% a year';
+});
+
+await test('ratio and the missing number in a proportion', async () => {
+  const r = E.mathCalc('ratio', { a: 1920, b: 1080 });
+  if (r.rows[2][1] !== '16 : 9') throw new Error('ratio ' + r.rows[2][1]);
+  const p = E.mathCalc('proportion', { a: 4, b: 6, c: 10 });
+  if (p.rows[1][1] !== '15') throw new Error('proportion ' + p.rows[1][1]);
+  return '1920 by 1080 is 16 : 9, and 4:6 as 10:15';
+});
+
+await test('running pace', async () => {
+  const r = E.healthCalc('pace', { distance: 5, minutes: 27.5 });
+  if (r.rows[2][1] !== '5 min 30 sec') throw new Error('pace ' + r.rows[2][1]);
+  if (!/^10\.91 km/.test(r.rows[3][1])) throw new Error('speed ' + r.rows[3][1]);
+  return '5 km in 27.5 minutes is 5 min 30 sec a km';
+});
+
+await test('roman numerals both ways', async () => {
+  const a = E.everydayNumbers('roman', { num: '1984' });
+  if (a.rows[1][1] !== 'MCMLXXXIV') throw new Error('1984 gave ' + a.rows[1][1]);
+  const b = E.everydayNumbers('roman', { num: 'MCMLXXXIV' });
+  if (b.rows[1][1] !== '1984') throw new Error('back gave ' + b.rows[1][1]);
+  const c = E.everydayNumbers('roman', { num: '9' });
+  if (c.rows[1][1] !== 'IX') throw new Error('9 gave ' + c.rows[1][1]);
+  let threw = false;
+  try { E.everydayNumbers('roman', { num: 'IIII' }); } catch { threw = true; }
+  if (!threw) throw new Error('a badly written numeral was accepted');
+  return '1984, IX and the reverse all right';
+});
+
+await test('a number written out in words', async () => {
+  const ind = E.everydayNumbers('words', { num: '125000', sys: 'indian' });
+  if (ind.rows[1][1] !== 'One lakh twenty five thousand') throw new Error('indian ' + ind.rows[1][1]);
+  const intl = E.everydayNumbers('words', { num: '125000', sys: 'intl' });
+  if (intl.rows[1][1] !== 'One hundred twenty five thousand') throw new Error('intl ' + intl.rows[1][1]);
+  const big = E.everydayNumbers('words', { num: '12345678', sys: 'indian' });
+  if (big.rows[1][1] !== 'One crore twenty three lakh forty five thousand six hundred seventy eight') throw new Error('big ' + big.rows[1][1]);
+  const zero = E.everydayNumbers('words', { num: '0', sys: 'indian' });
+  if (zero.rows[1][1] !== 'Zero') throw new Error('zero ' + zero.rows[1][1]);
+  return 'lakh, crore and million all read correctly';
+});
+
+await test('width to height ratio and print size', async () => {
+  const a = E.everydayNumbers('aspect', { w: 1920, h: 1080 });
+  if (a.rows[1][1] !== '16:9') throw new Error('aspect ' + a.rows[1][1]);
+  if (a.rows[3][1] !== '16:9') throw new Error('near ' + a.rows[3][1]);
+  const p = E.everydayNumbers('aspect', { w: 1080, h: 1350 });
+  if (p.rows[1][1] !== '4:5') throw new Error('portrait ' + p.rows[1][1]);
+  const s = E.everydayNumbers('printsize', { pxw: 3000, pxh: 2000, dpi: 300 });
+  if (s.rows[1][1] !== '10 by 6.67 inches') throw new Error('inches ' + s.rows[1][1]);
+  if (s.rows[2][1] !== '25.4 by 16.93 cm') throw new Error('cm ' + s.rows[2][1]);
+  return '16:9 picked, 4:5 portrait, 3000 px prints 10 inches wide at 300 dpi';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

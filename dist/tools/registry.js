@@ -2621,6 +2621,7 @@ export const tools = [
         { v: 'ctr', label: 'Click rate (CTR)' },
         { v: 'conversion', label: 'Conversion rate' },
         { v: 'commission', label: 'Commission' },
+        { v: 'tip', label: 'Tip and split a bill' },
         { v: 'unitprice', label: 'Which pack is cheaper' },
         { v: 'weighted', label: 'Weighted average' },
         { v: 'freelance', label: 'Freelance hourly rate' },
@@ -2631,6 +2632,9 @@ export const tools = [
       { name: 'grate', label: 'GST or VAT percent', type: 'number', value: 18, showFor: ['gst-add', 'gst-remove', 'vat-add'] },
       { name: 'drate', label: 'Discount percent', type: 'number', value: 10, showFor: ['discount'] },
       { name: 'crate', label: 'Commission percent', type: 'number', value: 5, showFor: ['commission'] },
+      { name: 'bill', label: 'Bill amount in rupees', type: 'number', showFor: ['tip'] },
+      { name: 'tipPct', label: 'Tip percent', type: 'number', value: 10, showFor: ['tip'] },
+      { name: 'people', label: 'How many people', type: 'number', value: 1, showFor: ['tip'] },
       { name: 'mrate', label: 'Markup percent', type: 'number', value: 25, showFor: ['markup'] },
       { name: 'gain', label: 'Money you gained', type: 'number', showFor: ['roi'] },
       { name: 'didit', label: 'How many did it', type: 'number', showFor: ['conversion'] },
@@ -2660,6 +2664,7 @@ export const tools = [
         'vat-add': { amount: 'amount', rate: 'grate' },
         discount: { amount: 'amount', rate: 'drate' },
         commission: { amount: 'amount', rate: 'crate' },
+        tip: { bill: 'bill', rate: 'tipPct', people: 'people' },
         markup: { cost: 'cost', rate: 'mrate' },
         margin: { price: 'price', cost: 'cost' },
         profit: { cost: 'cost', revenue: 'revenue' },
@@ -2696,20 +2701,24 @@ export const tools = [
         { v: 'compound', label: 'Compound interest' },
         { v: 'sip', label: 'Monthly saving (SIP)' },
         { v: 'inflation', label: 'What inflation does to a price' },
+        { v: 'cagr', label: 'Growth a year between two amounts' },
         { v: 'rule72', label: 'How long to double (rule of 72)' },
         { v: 'goal', label: 'Save for a goal' },
       ] },
       { name: 'amount', label: 'Amount in rupees', type: 'number', showFor: ['simple', 'compound', 'inflation'] },
       { name: 'monthly', label: 'Money you put in each month', type: 'number', showFor: ['sip'] },
       { name: 'target', label: 'Money you want at the end', type: 'number', showFor: ['goal'] },
+      { name: 'start', label: 'Money at the start', type: 'number', showFor: ['cagr'] },
+      { name: 'end', label: 'Money at the end', type: 'number', showFor: ['cagr'] },
       { name: 'rate', label: 'Rate a year (percent)', type: 'number', value: 7, showFor: ['simple', 'compound', 'sip', 'inflation', 'rule72', 'goal'] },
-      { name: 'years', label: 'Years', type: 'number', value: 10, showFor: ['simple', 'compound', 'sip', 'inflation', 'goal'] },
+      { name: 'years', label: 'Years', type: 'number', value: 10, showFor: ['simple', 'compound', 'sip', 'inflation', 'goal', 'cagr'] },
       { name: 'times', label: 'Times a year interest is added', type: 'number', value: 4, showFor: ['compound'] },
     ],
     async run({ opts }) {
       const args = { rate: opts.rate, years: opts.years, times: opts.times };
       if (opts.mode === 'sip') args.amount = opts.monthly;
       else if (opts.mode === 'goal') args.amount = opts.target;
+      else if (opts.mode === 'cagr') { args.start = opts.start; args.end = opts.end; }
       else args.amount = opts.amount;
       const r = E.savingsCalc(opts.mode, args);
       const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
@@ -2729,6 +2738,7 @@ export const tools = [
         { v: 'calories', label: 'Calories a day' },
         { v: 'water', label: 'Water a day' },
         { v: 'ideal', label: 'Ideal weight' },
+        { v: 'pace', label: 'Running or walking pace' },
         { v: 'age', label: 'Age from a birth date' },
       ] },
       { name: 'weight', label: 'Weight in kg', type: 'number', value: 65, showFor: ['bmi', 'calories', 'water'] },
@@ -2736,10 +2746,14 @@ export const tools = [
       { name: 'age', label: 'Age in years', type: 'number', value: 30, showFor: ['calories'] },
       { name: 'sex', label: 'Sex', type: 'select', value: 'male', showFor: ['calories', 'ideal'], options: [{ v: 'male', label: 'Male' }, { v: 'female', label: 'Female' }] },
       { name: 'minutes', label: 'Exercise minutes a day', type: 'number', value: 0, showFor: ['water'] },
+      { name: 'distance', label: 'Distance in km', type: 'number', showFor: ['pace'] },
+      { name: 'pmins', label: 'Time in minutes', type: 'number', showFor: ['pace'] },
       { name: 'date', label: 'Birth date (like 1990-04-17)', type: 'text', showFor: ['age'] },
     ],
     async run({ opts }) {
-      const r = E.healthCalc(opts.mode, opts);
+      const args = Object.assign({}, opts);
+      if (opts.mode === 'pace') args.minutes = opts.pmins;
+      const r = E.healthCalc(opts.mode, args);
       const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
       const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
       return [out('health.txt', blob, r.rows[0][1] + ' · ' + E.fmtKB(blob.size))];
@@ -2768,12 +2782,15 @@ export const tools = [
         { v: 'power', label: 'Power and root' },
         { v: 'log', label: 'Logarithm' },
         { v: 'modulo', label: 'Remainder' },
+        { v: 'ratio', label: 'Ratio between two numbers' },
+        { v: 'proportion', label: 'Missing number in a proportion' },
         { v: 'golden', label: 'Golden ratio check' },
       ] },
       { name: 'from', label: 'From', type: 'number', showFor: ['pctchange'] },
       { name: 'to', label: 'To', type: 'number', showFor: ['pctchange'] },
-      { name: 'n1', label: 'First number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden'] },
-      { name: 'n2', label: 'Second number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden'] },
+      { name: 'n1', label: 'First number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden', 'ratio', 'proportion'] },
+      { name: 'n2', label: 'Second number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden', 'ratio', 'proportion'] },
+      { name: 'n3', label: 'Third number', type: 'number', showFor: ['proportion'] },
       { name: 'pn', label: 'The number', type: 'number', showFor: ['prime', 'factors', 'factorial', 'log'] },
       { name: 'lb', label: 'Base (leave empty for 10)', type: 'number', showFor: ['log'] },
       { name: 'qa', label: 'a (the x² number)', type: 'number', value: 1, showFor: ['quadratic'] },
@@ -2792,10 +2809,40 @@ export const tools = [
         modulo: { a: 'n1', b: 'n2' },
         power: { a: 'n1', b: 'n2' },
         golden: { a: 'n1', b: 'n2' },
+        ratio: { a: 'n1', b: 'n2' },
+        proportion: { a: 'n1', b: 'n2', c: 'n3' },
       }[opts.mode] || {};
       const args = { text: opts.text };
       for (const [key, field] of Object.entries(map)) args[key] = opts[field];
       const r = E.mathCalc(opts.mode, args);
+      const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('answer.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'everyday-numbers', cat: 'utilities', name: 'Everyday numbers', nameBn: 'রোজকার সংখ্যা', nameHi: 'रोज़मर्रा की संख्याएँ',
+    desc: 'Roman numerals both ways, a number written out in words, the ratio between a width and a height, and what a pixel size prints at.',
+    descBn: 'রোমান সংখ্যা দুই দিকেই, সংখ্যা কথায় লেখা, প্রস্থ আর উচ্চতার অনুপাত, আর পিক্সেল মাপে ছাপা কত বড় হবে।',
+    descHi: 'रोमन अंक दोनों तरफ़, संख्या शब्दों में, चौड़ाई और ऊँचाई का अनुपात, और पिक्सेल का छपाई में माप।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'roman', options: [
+        { v: 'roman', label: 'Roman numerals' },
+        { v: 'words', label: 'A number in words' },
+        { v: 'aspect', label: 'Width to height ratio' },
+        { v: 'printsize', label: 'Print size from pixels' },
+      ] },
+      { name: 'num', label: 'Number, or roman numerals', type: 'text', placeholder: '1984 or MCMLXXXIV', showFor: ['roman', 'words'] },
+      { name: 'sys', label: 'Read numbers the', type: 'select', value: 'indian', showFor: ['words'], options: [{ v: 'indian', label: 'Indian way (lakh, crore)' }, { v: 'intl', label: 'International way (million, billion)' }] },
+      { name: 'w', label: 'Width', type: 'number', showFor: ['aspect'] },
+      { name: 'h', label: 'Height', type: 'number', showFor: ['aspect'] },
+      { name: 'pxw', label: 'Width in pixels', type: 'number', showFor: ['printsize'] },
+      { name: 'pxh', label: 'Height in pixels', type: 'number', showFor: ['printsize'] },
+      { name: 'dpi', label: 'Dots per inch', type: 'number', value: 300, showFor: ['printsize'] },
+    ],
+    async run({ opts }) {
+      const r = E.everydayNumbers(opts.mode, opts);
       const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
       const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
       return [out('answer.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
