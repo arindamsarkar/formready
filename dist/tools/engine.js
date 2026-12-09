@@ -4544,3 +4544,468 @@ export async function buildDocPdf({
 
   return doc.save();
 }
+
+/* ---------- calculators (B16) ---------- */
+
+const b16num = (v, name) => {
+  const raw = String(v == null ? '' : v).replace(/[,\s₹]/g, '');
+  if (raw === '') throw new Error('Put a number in ' + name + '.');
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(name + ' should be a number.');
+  return n;
+};
+const b16r = (n, d = 2) => Math.round((n + Number.EPSILON) * Math.pow(10, d)) / Math.pow(10, d);
+const b16inr = (n) => 'Rs ' + b16r(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const b16pct = (n) => b16r(n) + '%';
+
+export function moneyCalc(mode, o = {}) {
+  const rows = [];
+  let working = '';
+  switch (mode) {
+    case 'gst-add': {
+      const base = b16num(o.amount, 'the amount'), rate = b16num(o.rate, 'the GST rate');
+      const tax = (base * rate) / 100;
+      rows.push(['Amount before tax', b16inr(base)], ['GST at ' + b16pct(rate), b16inr(tax)], ['Total to charge', b16inr(base + tax)]);
+      working = 'GST = amount × rate ÷ 100, then add it to the amount.';
+      break;
+    }
+    case 'gst-remove': {
+      const total = b16num(o.amount, 'the total'), rate = b16num(o.rate, 'the GST rate');
+      const base = total / (1 + rate / 100);
+      rows.push(['Total paid', b16inr(total)], ['GST inside it', b16inr(total - base)], ['Amount before tax', b16inr(base)]);
+      working = 'Base = total ÷ (1 + rate ÷ 100). The GST is what is left over.';
+      break;
+    }
+    case 'vat-add': {
+      const base = b16num(o.amount, 'the amount'), rate = b16num(o.rate, 'the VAT rate');
+      const tax = (base * rate) / 100;
+      rows.push(['Amount before VAT', b16inr(base)], ['VAT at ' + b16pct(rate), b16inr(tax)], ['Total to charge', b16inr(base + tax)]);
+      working = 'VAT = amount × rate ÷ 100, then add it to the amount.';
+      break;
+    }
+    case 'discount': {
+      const price = b16num(o.amount, 'the price'), off = b16num(o.rate, 'the discount percent');
+      const cut = (price * off) / 100;
+      rows.push(['Marked price', b16inr(price)], ['Discount at ' + b16pct(off), '- ' + b16inr(cut)], ['You pay', b16inr(price - cut)]);
+      working = 'Discount = price × percent ÷ 100.';
+      break;
+    }
+    case 'markup': {
+      const cost = b16num(o.cost, 'the cost'), up = b16num(o.rate, 'the markup percent');
+      const price = cost * (1 + up / 100);
+      rows.push(['Cost', b16inr(cost)], ['Selling price at ' + b16pct(up) + ' markup', b16inr(price)], ['Profit', b16inr(price - cost)], ['Margin on the price', b16pct(((price - cost) / price) * 100)]);
+      working = 'Price = cost × (1 + markup ÷ 100). Margin is profit ÷ price, a different number from markup.';
+      break;
+    }
+    case 'margin': {
+      const price = b16num(o.price, 'the selling price'), cost = b16num(o.cost, 'the cost');
+      if (price <= 0) throw new Error('The selling price has to be more than zero.');
+      const profit = price - cost;
+      rows.push(['Selling price', b16inr(price)], ['Cost', b16inr(cost)], ['Profit', b16inr(profit)], ['Margin', b16pct((profit / price) * 100)], ['Markup on cost', b16pct((profit / cost) * 100)]);
+      working = 'Margin = profit ÷ selling price × 100. Markup = profit ÷ cost × 100.';
+      break;
+    }
+    case 'profit': {
+      const revenue = b16num(o.revenue, 'the money coming in'), cost = b16num(o.cost, 'the cost');
+      const profit = revenue - cost;
+      rows.push(['Money in', b16inr(revenue)], ['Money out', b16inr(cost)], [profit >= 0 ? 'Profit' : 'Loss', b16inr(Math.abs(profit))], ['Margin', revenue ? b16pct((profit / revenue) * 100) : 'no money in yet']);
+      working = 'Profit = money in - money out. Margin = profit ÷ money in × 100.';
+      break;
+    }
+    case 'breakeven': {
+      const fixed = b16num(o.fixed, 'the fixed cost'), price = b16num(o.price, 'the price per unit'), variable = b16num(o.variable, 'the cost per unit');
+      const each = price - variable;
+      if (each <= 0) throw new Error('The price per unit has to be more than the cost per unit, or nothing ever breaks even.');
+      const units = Math.ceil(fixed / each);
+      rows.push(['Fixed cost to cover', b16inr(fixed)], ['Money left from each sale', b16inr(each)], ['Units to sell', String(units)], ['Money in at that point', b16inr(units * price)]);
+      working = 'Break-even units = fixed cost ÷ (price - cost per unit), rounded up.';
+      break;
+    }
+    case 'roi': {
+      const gain = b16num(o.amount, 'the gain'), cost = b16num(o.cost, 'the money put in');
+      if (cost === 0) throw new Error('The money put in cannot be zero.');
+      rows.push(['Gain', b16inr(gain)], ['Money put in', b16inr(cost)], ['Return on investment', b16pct((gain / cost) * 100)], ['For every Re 1 put in', b16inr(gain / cost) + ' came back']);
+      working = 'ROI = gain ÷ money put in × 100.';
+      break;
+    }
+    case 'roas': {
+      const revenue = b16num(o.revenue, 'the money the ads brought in'), spend = b16num(o.cost, 'the ad spend');
+      if (spend === 0) throw new Error('The ad spend cannot be zero.');
+      rows.push(['Ads brought in', b16inr(revenue)], ['Ad spend', b16inr(spend)], ['Return on ad spend', b16r(revenue / spend) + ' times'], ['For every Re 1 of ads', b16inr(revenue / spend) + ' came back']);
+      working = 'ROAS = money from ads ÷ ad spend. It is not profit, because the cost of the goods is not counted.';
+      break;
+    }
+    case 'cpc': {
+      const spend = b16num(o.cost, 'the ad spend'), clicks = b16num(o.clicks, 'the number of clicks');
+      if (clicks === 0) throw new Error('The number of clicks cannot be zero.');
+      rows.push(['Ad spend', b16inr(spend)], ['Clicks', String(clicks)], ['Cost per click', b16inr(spend / clicks)]);
+      working = 'Cost per click = ad spend ÷ clicks.';
+      break;
+    }
+    case 'cpm': {
+      const spend = b16num(o.cost, 'the ad spend'), views = b16num(o.impressions, 'the number of views');
+      if (views === 0) throw new Error('The number of views cannot be zero.');
+      rows.push(['Ad spend', b16inr(spend)], ['Views', String(views)], ['Cost per thousand views', b16inr((spend / views) * 1000)]);
+      working = 'Cost per thousand views = ad spend ÷ views × 1000.';
+      break;
+    }
+    case 'ctr': {
+      const clicks = b16num(o.clicks, 'the number of clicks'), views = b16num(o.impressions, 'the number of views');
+      if (views === 0) throw new Error('The number of views cannot be zero.');
+      rows.push(['Clicks', String(clicks)], ['Views', String(views)], ['Click-through rate', b16pct((clicks / views) * 100)]);
+      working = 'Click-through rate = clicks ÷ views × 100.';
+      break;
+    }
+    case 'conversion': {
+      const done = b16num(o.amount, 'the number who did it'), visits = b16num(o.units, 'the number of visitors');
+      if (visits === 0) throw new Error('The number of visitors cannot be zero.');
+      rows.push(['People who did it', String(done)], ['Visitors', String(visits)], ['Conversion rate', b16pct((done / visits) * 100)]);
+      working = 'Conversion rate = people who did it ÷ visitors × 100.';
+      break;
+    }
+    case 'commission': {
+      const sale = b16num(o.amount, 'the sale amount'), rate = b16num(o.rate, 'the commission percent');
+      const fee = (sale * rate) / 100;
+      rows.push(['Sale amount', b16inr(sale)], ['Commission at ' + b16pct(rate), b16inr(fee)], ['Left for the seller', b16inr(sale - fee)]);
+      working = 'Commission = sale × rate ÷ 100.';
+      break;
+    }
+    case 'unitprice': {
+      const lines = String(o.text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) throw new Error('Add one line per pack, like: 1 kg rice, 85, 1');
+      const list = lines.map((line) => {
+        const parts = line.split(/[,|\t]/).map((x) => x.trim());
+        if (parts.length < 3) throw new Error('Each line needs a name, a price and a quantity: ' + line.slice(0, 40));
+        const price = b16num(parts[parts.length - 2], 'the price in "' + line.slice(0, 30) + '"');
+        const qty = b16num(parts[parts.length - 1], 'the quantity in "' + line.slice(0, 30) + '"');
+        if (qty <= 0) throw new Error('Quantity has to be more than zero: ' + line.slice(0, 30));
+        return { name: parts.slice(0, parts.length - 2).join(' '), price, qty, each: price / qty };
+      });
+      list.sort((a, b) => a.each - b.each);
+      for (const it of list) rows.push([it.name, b16inr(it.each) + ' for each (pack ' + b16inr(it.price) + ' for ' + it.qty + ')']);
+      rows.push(['Best value', list[0].name]);
+      working = 'Price for each = pack price ÷ quantity. The list is sorted from cheapest to dearest.';
+      break;
+    }
+    case 'weighted': {
+      const lines = String(o.text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) throw new Error('Add one line per item, like: test, 78, 30');
+      let sum = 0, weights = 0;
+      for (const line of lines) {
+        const parts = line.split(/[,|\t]/).map((x) => x.trim());
+        if (parts.length < 3) throw new Error('Each line needs a name, a value and a weight: ' + line.slice(0, 40));
+        const v = b16num(parts[parts.length - 2], 'the value'), w = b16num(parts[parts.length - 1], 'the weight');
+        sum += v * w; weights += w;
+        rows.push([parts.slice(0, parts.length - 2).join(' '), 'value ' + v + ', weight ' + w]);
+      }
+      if (weights === 0) throw new Error('The weights add up to zero.');
+      rows.push(['Weighted average', b16r(sum / weights)]);
+      working = 'Weighted average = the values times their weights, added up, then divided by the weights added up.';
+      break;
+    }
+    case 'freelance': {
+      const want = b16num(o.amount, 'the monthly money you want'), costs = b16num(o.cost, 'the monthly costs'), hours = b16num(o.hours, 'the billable hours a month');
+      if (hours <= 0) throw new Error('Billable hours have to be more than zero.');
+      const need = want + costs;
+      rows.push(['Money you want each month', b16inr(want)], ['Costs each month', b16inr(costs)], ['You have to bill', b16inr(need)], ['Billable hours a month', String(hours)], ['Hourly rate', b16inr(need / hours)], ['Day rate (8 hours)', b16inr((need / hours) * 8)]);
+      working = 'Hourly rate = (money you want + costs) ÷ billable hours. Only count hours you can really bill.';
+      break;
+    }
+    case 'electricity': {
+      const watts = b16num(o.watts, 'the watts'), hours = b16num(o.hours, 'the hours a day'), days = b16num(o.days, 'the days'), rate = b16num(o.rate, 'the rate for one unit');
+      const units = (watts * hours * days) / 1000;
+      rows.push(['Load', watts + ' watts for ' + hours + ' hours a day'], ['Units used (kWh)', b16r(units, 3)], ['Rate for one unit', b16inr(rate)], ['Cost', b16inr(units * rate)]);
+      working = 'Units = watts × hours × days ÷ 1000. Cost = units × rate for one unit.';
+      break;
+    }
+    case 'fuel': {
+      const km = b16num(o.distance, 'the distance'), mileage = b16num(o.mileage, 'the mileage'), price = b16num(o.price, 'the price for a litre');
+      if (mileage <= 0) throw new Error('Mileage has to be more than zero.');
+      const litres = km / mileage;
+      rows.push(['Distance', b16r(km) + ' km'], ['Mileage', mileage + ' km for a litre'], ['Fuel needed', b16r(litres) + ' litres'], ['Cost', b16inr(litres * price)], ['Cost for each km', b16inr((litres * price) / km)]);
+      working = 'Litres = distance ÷ mileage. Cost = litres × price for a litre.';
+      break;
+    }
+    default:
+      throw new Error('Pick what to work out first.');
+  }
+  return { rows: rows.map(([k, v]) => [k, String(v)]), working };
+}
+
+export function savingsCalc(mode, o = {}) {
+  const rows = [];
+  let working = '';
+  switch (mode) {
+    case 'simple': {
+      const p = b16num(o.amount, 'the money'), r = b16num(o.rate, 'the yearly rate'), t = b16num(o.years, 'the years');
+      const interest = (p * r * t) / 100;
+      rows.push(['Money put in', b16inr(p)], ['Rate', b16pct(r) + ' a year'], ['Time', t + (t === 1 ? ' year' : ' years')], ['Interest', b16inr(interest)], ['You get back', b16inr(p + interest)]);
+      working = 'Simple interest = money × rate × years ÷ 100. The interest is the same every year.';
+      break;
+    }
+    case 'compound': {
+      const p = b16num(o.amount, 'the money'), r = b16num(o.rate, 'the yearly rate'), t = b16num(o.years, 'the years');
+      const times = o.times ? b16num(o.times, 'the times it is added a year') : 1;
+      if (times <= 0) throw new Error('The times a year has to be more than zero.');
+      const amount = p * Math.pow(1 + r / 100 / times, times * t);
+      rows.push(['Money put in', b16inr(p)], ['Rate', b16pct(r) + ' a year'], ['Added', times === 1 ? 'once a year' : times + ' times a year'], ['Time', t + (t === 1 ? ' year' : ' years')], ['Interest', b16inr(amount - p)], ['You get back', b16inr(amount)]);
+      working = 'Amount = money × (1 + rate ÷ times) ^ (times × years). Interest is added to the money and then earns too.';
+      break;
+    }
+    case 'sip': {
+      const monthly = b16num(o.amount, 'the monthly amount'), r = b16num(o.rate, 'the yearly rate'), t = b16num(o.years, 'the years');
+      const i = r / 12 / 100, n = Math.round(t * 12);
+      const fv = i > 0 ? monthly * ((Math.pow(1 + i, n) - 1) / i) * (1 + i) : monthly * n;
+      rows.push(['Every month', b16inr(monthly)], ['Years', String(t)], ['Money you put in', b16inr(monthly * n)], ['Expected value', b16inr(fv)], ['Gain', b16inr(fv - monthly * n)]);
+      working = 'Value = monthly × ((1 + i) ^ months - 1) ÷ i × (1 + i), where i is the yearly rate ÷ 12 ÷ 100. It is an estimate: real returns move up and down.';
+      break;
+    }
+    case 'inflation': {
+      const amount = b16num(o.amount, 'the amount'), r = b16num(o.rate, 'the inflation rate'), t = b16num(o.years, 'the years');
+      const future = amount * Math.pow(1 + r / 100, t);
+      const worth = amount / Math.pow(1 + r / 100, t);
+      rows.push(['Amount today', b16inr(amount)], ['Inflation', b16pct(r) + ' a year'], ['Years', String(t)], ['The same things will cost', b16inr(future)], ['What today\'s money will be worth', b16inr(worth)]);
+      working = 'Future cost = amount × (1 + rate ÷ 100) ^ years. What money is worth later is the same sum the other way round.';
+      break;
+    }
+    case 'rule72': {
+      const r = b16num(o.rate, 'the yearly rate');
+      if (r <= 0) throw new Error('The rate has to be more than zero.');
+      rows.push(['Rate', b16pct(r) + ' a year'], ['Money doubles in about', b16r(72 / r) + ' years'], ['Three times in about', b16r(114 / r) + ' years']);
+      working = 'Rule of 72: years to double = 72 ÷ rate. It is a quick estimate, best between 5% and 15%.';
+      break;
+    }
+    case 'goal': {
+      const target = b16num(o.amount, 'the target amount'), r = b16num(o.rate, 'the yearly rate'), t = b16num(o.years, 'the years');
+      const i = r / 12 / 100, n = Math.round(t * 12);
+      if (n <= 0) throw new Error('The years have to be more than zero.');
+      const monthly = i > 0 ? (target * i) / ((Math.pow(1 + i, n) - 1) * (1 + i)) : target / n;
+      rows.push(['Target', b16inr(target)], ['In', t + (t === 1 ? ' year' : ' years')], ['Rate', b16pct(r) + ' a year'], ['Put away each month', b16inr(monthly)], ['You put in altogether', b16inr(monthly * n)]);
+      working = 'Monthly = target × i ÷ ((1 + i) ^ months - 1) ÷ (1 + i). It is an estimate: real returns move up and down.';
+      break;
+    }
+    default:
+      throw new Error('Pick what to work out first.');
+  }
+  return { rows: rows.map(([k, v]) => [k, String(v)]), working };
+}
+
+const b16bmiBand = (bmi) => {
+  if (bmi < 16) return 'severely underweight';
+  if (bmi < 18.5) return 'underweight';
+  if (bmi < 25) return 'a healthy weight';
+  if (bmi < 30) return 'overweight';
+  if (bmi < 35) return 'obese (class 1)';
+  if (bmi < 40) return 'obese (class 2)';
+  return 'obese (class 3)';
+};
+
+export function healthCalc(mode, o = {}) {
+  const rows = [];
+  let working = '';
+  switch (mode) {
+    case 'bmi': {
+      const kg = b16num(o.weight, 'the weight in kg'), cm = b16num(o.height, 'the height in cm');
+      if (cm <= 0) throw new Error('Height has to be more than zero.');
+      const m = cm / 100;
+      const bmi = kg / (m * m);
+      rows.push(['BMI', b16r(bmi, 1)], ['This is', b16bmiBand(bmi)], ['Healthy weight for this height', b16r(18.5 * m * m, 1) + ' kg to ' + b16r(24.9 * m * m, 1) + ' kg']);
+      working = 'BMI = weight in kg ÷ (height in metres × height in metres). The bands are the World Health Organization ones for adults.';
+      break;
+    }
+    case 'calories': {
+      const kg = b16num(o.weight, 'the weight in kg'), cm = b16num(o.height, 'the height in cm'), age = b16num(o.age, 'the age');
+      const male = o.sex !== 'female';
+      const bmr = 10 * kg + 6.25 * cm - 5 * age + (male ? 5 : -161);
+      const levels = [['Sitting most of the day', 1.2], ['Light movement, 1-3 days a week', 1.375], ['Moderate, 3-5 days a week', 1.55], ['Hard, 6-7 days a week', 1.725]];
+      rows.push(['Body at rest needs', b16r(bmr) + ' calories a day']);
+      for (const [label, f] of levels) rows.push([label, b16r(bmr * f) + ' calories a day']);
+      working = 'At rest = 10 × weight + 6.25 × height - 5 × age ' + (male ? '+ 5' : '- 161') + '. Each row multiplies that by how much you move. A rough guide, not medical advice.';
+      break;
+    }
+    case 'water': {
+      const kg = b16num(o.weight, 'the weight in kg'), mins = o.minutes ? b16num(o.minutes, 'the exercise minutes') : 0;
+      const base = kg * 35, extra = mins * 12;
+      rows.push(['Weight', kg + ' kg'], ['Base', b16r(base / 1000, 2) + ' litres a day'], [mins ? 'Exercise adds' : 'Exercise', b16r(extra / 1000, 2) + ' litres for ' + mins + ' minutes'], ['Altogether', b16r((base + extra) / 1000, 2) + ' litres a day']);
+      working = 'About 35 ml for each kg, plus roughly 12 ml for each minute of exercise. Hot weather and illness need more. Ask a doctor if you have a heart or kidney condition.';
+      break;
+    }
+    case 'ideal': {
+      const cm = b16num(o.height, 'the height in cm');
+      const male = o.sex !== 'female';
+      const base = (male ? 50 : 45.5) + 2.3 * (cm / 2.54 - 60);
+      rows.push(['Height', b16r(cm, 1) + ' cm'], ['A rough ideal weight', b16r(base, 1) + ' kg'], ['A usual range', b16r(base * 0.9, 1) + ' kg to ' + b16r(base * 1.1, 1) + ' kg']);
+      working = 'A rough guide for adults: 50 kg (45.5 kg for women) plus 2.3 kg for each inch over 5 feet. Muscle, frame and age all matter, so treat it as a pointer only.';
+      break;
+    }
+    case 'age': {
+      const birth = String(o.date || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(birth)) throw new Error('Put the birth date as 1990-04-17.');
+      const b = new Date(birth + 'T00:00:00');
+      if (isNaN(b.getTime())) throw new Error('That birth date did not read.');
+      const now = new Date();
+      if (b > now) throw new Error('That date is in the future.');
+      let years = now.getFullYear() - b.getFullYear();
+      let months = now.getMonth() - b.getMonth();
+      let days = now.getDate() - b.getDate();
+      if (days < 0) { months--; days += new Date(now.getFullYear(), now.getMonth(), 0).getDate(); }
+      if (months < 0) { years--; months += 12; }
+      const totalDays = Math.floor((now - b) / 86400000);
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const next = new Date(now.getFullYear(), b.getMonth(), b.getDate());
+      if (next < today) next.setFullYear(now.getFullYear() + 1);
+      const toNext = Math.round((next - today) / 86400000);
+      rows.push(['Age', years + ' years, ' + months + ' months, ' + days + ' days'], ['Days lived', totalDays.toLocaleString('en-IN')], ['Weeks lived', Math.floor(totalDays / 7).toLocaleString('en-IN')], ['Next birthday in', toNext + (toNext === 1 ? ' day' : ' days')]);
+      working = 'Counted from the birth date to today, in your own time zone.';
+      break;
+    }
+    default:
+      throw new Error('Pick what to work out first.');
+  }
+  return { rows: rows.map(([k, v]) => [k, String(v)]), working };
+}
+
+export function mathCalc(mode, o = {}) {
+  const rows = [];
+  let working = '';
+  const nums = () => {
+    const list = String(o.text || '').split(/[\s,;]+/).filter(Boolean).map((x) => {
+      const n = Number(x);
+      if (!Number.isFinite(n)) throw new Error('"' + x + '" is not a number.');
+      return n;
+    });
+    if (!list.length) throw new Error('Put some numbers in first, separated by spaces or commas.');
+    return list;
+  };
+  switch (mode) {
+    case 'average': {
+      const list = nums();
+      const sum = list.reduce((a, b) => a + b, 0);
+      const sorted = [...list].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      const mean = sum / list.length;
+      const sd = Math.sqrt(list.reduce((s, n) => s + (n - mean) ** 2, 0) / list.length);
+      rows.push(['How many numbers', String(list.length)], ['Total', String(b16r(sum, 4))], ['Average', String(b16r(mean, 4))], ['Median', String(b16r(median, 4))], ['Smallest', String(sorted[0])], ['Largest', String(sorted[sorted.length - 1])], ['Spread (standard deviation)', String(b16r(sd, 4))]);
+      working = 'Average = total ÷ how many. Median is the middle one once they are in order. Spread is how far the numbers usually sit from the average.';
+      break;
+    }
+    case 'mode': {
+      const list = nums();
+      const counts = new Map();
+      for (const n of list) counts.set(n, (counts.get(n) || 0) + 1);
+      const most = Math.max(...counts.values());
+      const winners = [...counts.entries()].filter(([, c]) => c === most).map(([n]) => n);
+      rows.push(['How many numbers', String(list.length)], ['Appears most often', most === 1 ? 'nothing repeats, every number appears once' : winners.join(', ') + ' (' + most + ' times each)']);
+      working = 'The mode is the number that appears most often.';
+      break;
+    }
+    case 'pctchange': {
+      const from = b16num(o.a, 'the first number'), to = b16num(o.b, 'the second number');
+      if (from === 0) throw new Error('The first number cannot be zero.');
+      const change = ((to - from) / Math.abs(from)) * 100;
+      rows.push(['From', String(from)], ['To', String(to)], [change >= 0 ? 'Went up by' : 'Went down by', b16pct(Math.abs(change))], ['Difference', String(b16r(to - from, 4))]);
+      working = 'Change = (to - from) ÷ from × 100.';
+      break;
+    }
+    case 'prime': {
+      const n = Math.round(b16num(o.a, 'the number'));
+      if (n < 0) throw new Error('Use a whole number of zero or more.');
+      let isPrime = n > 1, factor = 0;
+      for (let i = 2; i * i <= n; i++) { if (n % i === 0) { isPrime = false; factor = i; break; } }
+      rows.push(['Number', String(n)], ['Prime?', isPrime ? 'yes, nothing divides it except 1 and itself' : n < 2 ? 'no, 0 and 1 are not primes' : 'no, ' + factor + ' divides it']);
+      if (factor) rows.push(['That is', String(n / factor) + ' × ' + factor]);
+      working = 'A number is prime when no number from 2 up to its square root divides it exactly.';
+      break;
+    }
+    case 'factors': {
+      const n = Math.round(b16num(o.a, 'the number'));
+      if (n < 1) throw new Error('Use a whole number of 1 or more.');
+      const found = [];
+      for (let i = 1; i * i <= n; i++) if (n % i === 0) { found.push(i); if (i !== n / i) found.push(n / i); }
+      found.sort((x, y) => x - y);
+      rows.push(['Number', String(n)], ['How many factors', String(found.length)], ['Factors', found.slice(0, 60).join(', ') + (found.length > 60 ? ' ...' : '')]);
+      working = 'Every number that divides it exactly, from 1 up.';
+      break;
+    }
+    case 'factorial': {
+      const n = Math.round(b16num(o.a, 'the number'));
+      if (n < 0 || n > 170) throw new Error('Use a whole number between 0 and 170.');
+      let v = 1;
+      for (let i = 2; i <= n; i++) v *= i;
+      rows.push(['Number', String(n)], [n + '!', n <= 20 ? String(v) : v.toExponential(10)]);
+      working = 'Multiply every whole number from 1 up to that number. Above 20 the answer is shown in shorthand because it gets very long.';
+      break;
+    }
+    case 'gcdlcm': {
+      const a = Math.abs(Math.round(b16num(o.a, 'the first number'))), b = Math.abs(Math.round(b16num(o.b, 'the second number')));
+      if (!a || !b) throw new Error('Both numbers have to be more than zero.');
+      const g = (x, y) => (y ? g(y, x % y) : x);
+      const gcd = g(a, b);
+      rows.push(['Numbers', a + ' and ' + b], ['Largest number that divides both', String(gcd)], ['Smallest number both divide', String((a * b) / gcd)]);
+      working = 'The largest common divisor comes from repeated remainders. The smallest common multiple = both numbers multiplied, divided by that divisor.';
+      break;
+    }
+    case 'quadratic': {
+      const a = b16num(o.a, 'a'), b = b16num(o.b, 'b'), c = b16num(o.c, 'c');
+      if (a === 0) throw new Error('a cannot be zero, or it is not a quadratic.');
+      const d = b * b - 4 * a * c;
+      const sign = (v, first) => (v < 0 ? (first ? '- ' : '- ') + b16r(Math.abs(v), 6) : (first ? '' : '+ ') + b16r(v, 6));
+      const ax = (a === 1 ? '' : a === -1 ? '-' : b16r(a, 6)) + 'x²';
+      rows.push(['Equation', ax + ' ' + sign(b, false) + 'x ' + sign(c, false) + ' = 0'], ['Discriminant', String(b16r(d, 6))]);
+      if (d > 0) rows.push(['Roots', 'x = ' + b16r((-b + Math.sqrt(d)) / (2 * a), 6) + ' and x = ' + b16r((-b - Math.sqrt(d)) / (2 * a), 6)]);
+      else if (d === 0) rows.push(['Root', 'x = ' + b16r(-b / (2 * a), 6) + ' (the same root twice)']);
+      else rows.push(['Roots', 'x = ' + b16r(-b / (2 * a), 6) + ' + ' + b16r(Math.sqrt(-d) / (2 * a), 6) + 'i and x = ' + b16r(-b / (2 * a), 6) + ' - ' + b16r(Math.sqrt(-d) / (2 * a), 6) + 'i']);
+      working = 'x = (-b ± the square root of (b² - 4ac)) ÷ 2a. When b² - 4ac is below zero the roots are complex numbers.';
+      break;
+    }
+    case 'fraction': {
+      const raw = String(o.text || '').trim();
+      const m = raw.match(/^(-?\d+)\s*\/\s*(\d+)$/);
+      if (!m) throw new Error('Write the fraction like 3/4.');
+      const top = Number(m[1]), bottom = Number(m[2]);
+      if (!bottom) throw new Error('The bottom number cannot be zero.');
+      const g = (x, y) => (y ? g(y, x % y) : x);
+      const gcd = g(Math.abs(top), bottom) || 1;
+      rows.push(['Fraction', top + '/' + bottom], ['As a decimal', String(b16r(top / bottom, 6))], ['As a percent', b16pct((top / bottom) * 100)], ['Simplest form', (top / gcd) + '/' + (bottom / gcd)]);
+      working = 'Divide the top by the bottom. Simplest form divides both by their largest common divisor.';
+      break;
+    }
+    case 'power': {
+      const base = b16num(o.a, 'the base'), exp = b16num(o.b, 'the power');
+      const v = Math.pow(base, exp);
+      rows.push([base + ' to the power ' + exp, String(b16r(v, 8)) + (Math.abs(v) >= 1e15 ? ' (' + v.toExponential(6) + ')' : '')]);
+      if (base >= 0) rows.push(['The ' + exp + 'th root of ' + base, String(b16r(Math.pow(base, 1 / exp), 8))]);
+      working = 'A power multiplies the base by itself that many times. A root asks what number, multiplied by itself, gives the base.';
+      break;
+    }
+    case 'log': {
+      const v = b16num(o.a, 'the number'), base = o.b ? b16num(o.b, 'the base') : 10;
+      if (v <= 0) throw new Error('The number has to be more than zero.');
+      if (base <= 0 || base === 1) throw new Error('The base has to be more than zero and not 1.');
+      rows.push(['Number', String(v)], ['Base', String(base)], ['Logarithm', String(b16r(Math.log(v) / Math.log(base), 8))], ['Natural logarithm', String(b16r(Math.log(v), 8))]);
+      working = 'The logarithm is the power you raise the base to, to get the number.';
+      break;
+    }
+    case 'modulo': {
+      const a = b16num(o.a, 'the first number'), b = b16num(o.b, 'the second number');
+      if (!b) throw new Error('The second number cannot be zero.');
+      const q = Math.trunc(a / b);
+      rows.push(['Numbers', a + ' and ' + b], ['Remainder', String(a - q * b)], ['Whole times', String(q)]);
+      working = 'The remainder is what is left after taking the second number out as many whole times as possible.';
+      break;
+    }
+    case 'golden': {
+      const a = b16num(o.a, 'the first number'), b = b16num(o.b, 'the second number');
+      if (!b) throw new Error('The second number cannot be zero.');
+      const ratio = Math.abs(a / b), golden = (1 + Math.sqrt(5)) / 2;
+      const off = (Math.abs(ratio - golden) / golden) * 100;
+      rows.push(['Ratio', String(b16r(ratio, 6))], ['Golden ratio', String(b16r(golden, 6))], ['Difference', b16pct(off)], ['Verdict', off < 2 ? 'close to the golden ratio' : 'not close to the golden ratio']);
+      working = 'The golden ratio is about 1.618034. A ratio within 2% of it is called close here.';
+      break;
+    }
+    default:
+      throw new Error('Pick what to work out first.');
+  }
+  return { rows: rows.map(([k, v]) => [k, String(v)]), working };
+}

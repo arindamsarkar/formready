@@ -414,12 +414,14 @@ function render() {
   }
 
   let livePaint = null;
+  let textBox = null;
   if (tool.textInput) {
     const box = el('label', 'field widefield');
     box.append(el('span', null, tool.textInput === true ? 'Text' : tool.textInput));
     const ta = el('textarea'); ta.name = 'text'; ta.rows = 6; ta.placeholder = tool.textPlaceholder || '';
     box.append(ta);
     panel.append(box);
+    textBox = box;
     if (tool.live) {
       const live = el('div', 'livebox'); live.id = 'livebox';
       const paint = () => {
@@ -452,6 +454,8 @@ function render() {
 
   if (tool.fields && tool.fields.length) {
     const form = el('div', 'fields');
+    const onlyFor = [];
+    let modeSelect = null;
     for (const f of tool.fields) {
       const row = el('label', 'field' + (f.wide ? ' widefield' : ''));
       row.append(el('span', null, f.label));
@@ -464,8 +468,19 @@ function render() {
       else if (f.type === 'color') { input = el('input'); input.type = 'color'; input.name = f.name; input.value = f.value || '#ffffff'; }
       else { input = el('input'); input.type = f.type === 'number' ? 'number' : 'text'; input.name = f.name; if (f.value != null) input.value = f.value; if (f.placeholder) input.placeholder = f.placeholder; }
       row.append(input); form.append(row);
+      if (f.name === 'mode') modeSelect = input;
+      if (f.showFor) onlyFor.push([row, f.showFor]);
     }
     panel.append(form);
+    if (onlyFor.length) {
+      const applyMode = () => {
+        const m = modeSelect ? modeSelect.value : '';
+        for (const [row, list] of onlyFor) row.style.display = list.indexOf(m) >= 0 ? '' : 'none';
+        if (textBox && tool.textFor) textBox.style.display = tool.textFor.indexOf(m) >= 0 ? '' : 'none';
+      };
+      if (modeSelect) modeSelect.addEventListener('change', applyMode);
+      applyMode();
+    }
     if (tool.fields.some((f) => f.name === 'preset')) { const info = el('div', 'presetinfo'); info.id = 'presetinfo'; panel.append(info); }
   }
   // a live panel can depend on the fields too, so repaint when any of them changes

@@ -1697,6 +1697,157 @@ await test('every document type makes its own PDF', async () => {
   return 'invoice, quote, receipt, proforma, credit note, order and packing slip all made';
 });
 
+await test('GST goes on and comes off a price', async () => {
+  const add = E.moneyCalc('gst-add', { amount: 1000, rate: 18 });
+  const total = add.rows[add.rows.length - 1][1];
+  if (total !== 'Rs 1,180.00') throw new Error('gst add gave ' + total);
+  const off = E.moneyCalc('gst-remove', { amount: 1180, rate: 18 });
+  const back = off.rows[off.rows.length - 1][1];
+  if (back !== 'Rs 1,000.00') throw new Error('gst remove gave ' + back);
+  const vat = E.moneyCalc('vat-add', { amount: 500, rate: 5 });
+  if (vat.rows[vat.rows.length - 1][1] !== 'Rs 525.00') throw new Error('vat add wrong');
+  return 'added, taken out and VAT all correct';
+});
+
+await test('markup and margin are different numbers', async () => {
+  const m = E.moneyCalc('markup', { cost: 500, rate: 25 });
+  if (m.rows[1][1] !== 'Rs 625.00') throw new Error('price ' + m.rows[1][1]);
+  if (m.rows[3][1] !== '20%') throw new Error('margin ' + m.rows[3][1]);
+  const g = E.moneyCalc('margin', { price: 625, cost: 500 });
+  if (g.rows[3][1] !== '20%') throw new Error('margin again ' + g.rows[3][1]);
+  if (g.rows[4][1] !== '25%') throw new Error('markup ' + g.rows[4][1]);
+  return '25% markup is 20% margin, both ways';
+});
+
+await test('break-even, ROI and ad numbers', async () => {
+  const b = E.moneyCalc('breakeven', { fixed: 10000, price: 50, variable: 30 });
+  if (b.rows[2][1] !== '500') throw new Error('break-even units ' + b.rows[2][1]);
+  const roi = E.moneyCalc('roi', { amount: 2500, cost: 10000 });
+  if (roi.rows[2][1] !== '25%') throw new Error('roi ' + roi.rows[2][1]);
+  const roas = E.moneyCalc('roas', { cost: 5000, revenue: 20000 });
+  if (roas.rows[2][1] !== '4 times') throw new Error('roas ' + roas.rows[2][1]);
+  const cpc = E.moneyCalc('cpc', { cost: 900, clicks: 150 });
+  if (cpc.rows[2][1] !== 'Rs 6.00') throw new Error('cpc ' + cpc.rows[2][1]);
+  const ctr = E.moneyCalc('ctr', { clicks: 45, impressions: 3000 });
+  if (ctr.rows[2][1] !== '1.5%') throw new Error('ctr ' + ctr.rows[2][1]);
+  const conv = E.moneyCalc('conversion', { amount: 30, units: 1000 });
+  if (conv.rows[2][1] !== '3%') throw new Error('conversion ' + conv.rows[2][1]);
+  let threw = false;
+  try { E.moneyCalc('breakeven', { fixed: 1000, price: 20, variable: 30 }); } catch { threw = true; }
+  if (!threw) throw new Error('a loss on every sale was accepted');
+  return 'units, ROI, ROAS, click cost, click rate and conversion all right';
+});
+
+await test('which pack is cheaper and a weighted average', async () => {
+  const u = E.moneyCalc('unitprice', { text: '1 kg rice, 85, 1\n500 g rice, 50, 0.5' });
+  const best = u.rows[u.rows.length - 1][1];
+  if (best !== '1 kg rice') throw new Error('best value ' + best);
+  const w = E.moneyCalc('weighted', { text: 'test, 78, 30\nproject, 88, 20' });
+  if (w.rows[w.rows.length - 1][1] !== '82') throw new Error('weighted ' + w.rows[w.rows.length - 1][1]);
+  let threw = false;
+  try { E.moneyCalc('weighted', { text: 'test, 78' }); } catch { threw = true; }
+  if (!threw) throw new Error('a short line was accepted');
+  return 'best pack picked, weighted average 82';
+});
+
+await test('freelance rate, electricity bill and fuel cost', async () => {
+  const f = E.moneyCalc('freelance', { amount: 60000, cost: 10000, hours: 80 });
+  if (f.rows[4][1] !== 'Rs 875.00') throw new Error('hourly ' + f.rows[4][1]);
+  const e = E.moneyCalc('electricity', { watts: 1000, hours: 2, days: 30, rate: 7 });
+  if (e.rows[1][1] !== '60') throw new Error('units ' + e.rows[1][1]);
+  if (e.rows[3][1] !== 'Rs 420.00') throw new Error('bill ' + e.rows[3][1]);
+  const fu = E.moneyCalc('fuel', { distance: 300, mileage: 15, price: 105 });
+  if (fu.rows[2][1] !== '20 litres') throw new Error('litres ' + fu.rows[2][1]);
+  if (fu.rows[3][1] !== 'Rs 2,100.00') throw new Error('fuel cost ' + fu.rows[3][1]);
+  return 'hourly rate, 60 units and 20 litres all right';
+});
+
+await test('savings: simple, compound, monthly, inflation, doubling, goal', async () => {
+  const s = E.savingsCalc('simple', { amount: 100000, rate: 7, years: 5 });
+  if (s.rows[4][1] !== 'Rs 1,35,000.00') throw new Error('simple ' + s.rows[4][1]);
+  const c = E.savingsCalc('compound', { amount: 100000, rate: 7, years: 5, times: 4 });
+  if (c.rows[5][1] !== 'Rs 1,41,477.82') throw new Error('compound ' + c.rows[5][1]);
+  const sip = E.savingsCalc('sip', { amount: 5000, rate: 12, years: 10 });
+  if (sip.rows[2][1] !== 'Rs 6,00,000.00') throw new Error('sip paid in ' + sip.rows[2][1]);
+  const inf = E.savingsCalc('inflation', { amount: 100000, rate: 6, years: 10 });
+  if (!/1,79,084/.test(inf.rows[3][1])) throw new Error('inflation ' + inf.rows[3][1]);
+  const r = E.savingsCalc('rule72', { rate: 8 });
+  if (!/9 years/.test(r.rows[1][1])) throw new Error('rule of 72 ' + r.rows[1][1]);
+  const g = E.savingsCalc('goal', { amount: 1000000, rate: 10, years: 10 });
+  if (!/4,841/.test(g.rows[3][1])) throw new Error('goal ' + g.rows[3][1]);
+  return 'all six savings answers match';
+});
+
+await test('health: BMI, calories, water, ideal weight and age', async () => {
+  const b = E.healthCalc('bmi', { weight: 70, height: 170 });
+  if (b.rows[0][1] !== '24.2') throw new Error('bmi ' + b.rows[0][1]);
+  if (!/healthy/.test(b.rows[1][1])) throw new Error('band ' + b.rows[1][1]);
+  const cal = E.healthCalc('calories', { weight: 70, height: 170, age: 30, sex: 'male' });
+  if (!/^1617/.test(cal.rows[0][1])) throw new Error('at rest ' + cal.rows[0][1]);
+  const w = E.healthCalc('water', { weight: 70, minutes: 30 });
+  if (!/2.81/.test(w.rows[3][1])) throw new Error('water ' + w.rows[3][1]);
+  const i = E.healthCalc('ideal', { height: 170, sex: 'male' });
+  if (!/65.9/.test(i.rows[1][1])) throw new Error('ideal ' + i.rows[1][1]);
+  const a = E.healthCalc('age', { date: '1990-04-17' });
+  if (!/^\d+ years, \d+ months, \d+ days$/.test(a.rows[0][1])) throw new Error('age ' + a.rows[0][1]);
+  let threw = false;
+  try { E.healthCalc('age', { date: '17-04-1990' }); } catch { threw = true; }
+  if (!threw) throw new Error('a wrongly written date was accepted');
+  return 'BMI 24.2, calories, water, ideal weight and an exact age';
+});
+
+await test('average, median, mode and percent change', async () => {
+  const a = E.mathCalc('average', { text: '12 18 25 25 31' });
+  if (a.rows[2][1] !== '22.2') throw new Error('average ' + a.rows[2][1]);
+  if (a.rows[3][1] !== '25') throw new Error('median ' + a.rows[3][1]);
+  const m = E.mathCalc('mode', { text: '12 18 25 25 31' });
+  if (!/25 \(2 times/.test(m.rows[1][1])) throw new Error('mode ' + m.rows[1][1]);
+  const p = E.mathCalc('pctchange', { a: 200, b: 250 });
+  if (p.rows[2][1] !== '25%') throw new Error('change ' + p.rows[2][1]);
+  const down = E.mathCalc('pctchange', { a: 250, b: 200 });
+  if (down.rows[2][0] !== 'Went down by') throw new Error('a fall reads as a rise');
+  let threw = false;
+  try { E.mathCalc('average', { text: '12 abc' }); } catch { threw = true; }
+  if (!threw) throw new Error('a word was accepted as a number');
+  return 'average 22.2, median 25, mode 25, change 25%';
+});
+
+await test('primes, factors, factorial, GCD and LCM', async () => {
+  const p = E.mathCalc('prime', { a: 97 });
+  if (!/^yes/.test(p.rows[1][1])) throw new Error('97 ' + p.rows[1][1]);
+  const no = E.mathCalc('prime', { a: 91 });
+  if (!/^no, 7 divides it/.test(no.rows[1][1])) throw new Error('91 ' + no.rows[1][1]);
+  const f = E.mathCalc('factors', { a: 36 });
+  if (f.rows[1][1] !== '9') throw new Error('factor count ' + f.rows[1][1]);
+  if (f.rows[2][1] !== '1, 2, 3, 4, 6, 9, 12, 18, 36') throw new Error('factors ' + f.rows[2][1]);
+  const fa = E.mathCalc('factorial', { a: 6 });
+  if (fa.rows[1][1] !== '720') throw new Error('6! ' + fa.rows[1][1]);
+  const g = E.mathCalc('gcdlcm', { a: 12, b: 18 });
+  if (g.rows[1][1] !== '6') throw new Error('gcd ' + g.rows[1][1]);
+  if (g.rows[2][1] !== '36') throw new Error('lcm ' + g.rows[2][1]);
+  return '97 prime, 91 is not, 36 has 9 factors, 6! is 720, 6 and 36';
+});
+
+await test('quadratic roots, fractions, powers, logs, remainders', async () => {
+  const q = E.mathCalc('quadratic', { a: 1, b: -3, c: 2 });
+  if (q.rows[0][1] !== 'x² - 3x + 2 = 0') throw new Error('equation ' + q.rows[0][1]);
+  if (q.rows[2][1] !== 'x = 2 and x = 1') throw new Error('roots ' + q.rows[2][1]);
+  const none = E.mathCalc('quadratic', { a: 1, b: 0, c: 4 });
+  if (!/i and x = /.test(none.rows[2][1])) throw new Error('complex roots ' + none.rows[2][1]);
+  const f = E.mathCalc('fraction', { text: '18/24' });
+  if (f.rows[1][1] !== '0.75') throw new Error('decimal ' + f.rows[1][1]);
+  if (f.rows[3][1] !== '3/4') throw new Error('simplest ' + f.rows[3][1]);
+  const pw = E.mathCalc('power', { a: 2, b: 10 });
+  if (pw.rows[0][1] !== '1024') throw new Error('power ' + pw.rows[0][1]);
+  const lg = E.mathCalc('log', { a: 1000, b: 10 });
+  if (lg.rows[2][1] !== '3') throw new Error('log ' + lg.rows[2][1]);
+  const md = E.mathCalc('modulo', { a: 17, b: 5 });
+  if (md.rows[1][1] !== '2') throw new Error('remainder ' + md.rows[1][1]);
+  const gr = E.mathCalc('golden', { a: 1.618, b: 1 });
+  if (!/close to the golden ratio/.test(gr.rows[3][1])) throw new Error('golden ' + gr.rows[3][1]);
+  return 'roots, 3/4, 1024, log 3, remainder 2, golden ratio all right';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

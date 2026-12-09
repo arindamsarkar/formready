@@ -2594,6 +2594,213 @@ export const tools = [
       return [out(name, E.toBlob(bytes, 'application/pdf'), items.length + ' item(s) · total Rs ' + t.total.toFixed(2) + ' · ' + E.fmtKB(bytes.length))];
     },
   },
+  /* ---------------- CALCULATORS (B16) ---------------- */
+  {
+    slug: 'money-calc', cat: 'business', name: 'Money and price calculator', nameBn: 'টাকা আর দামের হিসাব', nameHi: 'पैसे और कीमत का हिसाब',
+    desc: 'GST, discount, markup, margin, profit, break-even, ROI, ad costs, commission, unit price, freelance rate, electricity bill and fuel cost, all in one place.',
+    descBn: 'GST, ছাড়, markup, margin, লাভ, break-even, ROI, বিজ্ঞাপনের খরচ, কমিশন, প্রতি ইউনিট দাম, ফ্রিল্যান্স রেট, বিদ্যুতের বিল আর পেট্রলের খরচ, সব এক জায়গায়।',
+    descHi: 'GST, छूट, मार्कअप, मार्जिन, मुनाफ़ा, ब्रेक-ईवन, ROI, विज्ञापन खर्च, कमीशन, प्रति यूनिट कीमत, फ्रीलांस रेट, बिजली बिल और पेट्रोल खर्च, सब एक जगह।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'One line per item: name, then two numbers',
+    textPlaceholder: '1 kg rice, 85, 1\n500 g dal, 70, 0.5\n\nFor weighted marks: test, 78, 30',
+    textFor: ['unitprice', 'weighted'],
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'gst-add', options: [
+        { v: 'gst-add', label: 'GST: add it to a price' },
+        { v: 'gst-remove', label: 'GST: take it out of a price' },
+        { v: 'vat-add', label: 'VAT: add it to a price' },
+        { v: 'discount', label: 'Discount on a price' },
+        { v: 'markup', label: 'Markup from cost' },
+        { v: 'margin', label: 'Margin on a sale' },
+        { v: 'profit', label: 'Profit and loss' },
+        { v: 'breakeven', label: 'Break-even units' },
+        { v: 'roi', label: 'Return on investment' },
+        { v: 'roas', label: 'Ad return (ROAS)' },
+        { v: 'cpc', label: 'Cost per click' },
+        { v: 'cpm', label: 'Cost per 1000 views' },
+        { v: 'ctr', label: 'Click rate (CTR)' },
+        { v: 'conversion', label: 'Conversion rate' },
+        { v: 'commission', label: 'Commission' },
+        { v: 'unitprice', label: 'Which pack is cheaper' },
+        { v: 'weighted', label: 'Weighted average' },
+        { v: 'freelance', label: 'Freelance hourly rate' },
+        { v: 'electricity', label: 'Electricity bill' },
+        { v: 'fuel', label: 'Petrol or diesel cost' },
+      ] },
+      { name: 'amount', label: 'Amount in rupees', type: 'number', showFor: ['gst-add', 'gst-remove', 'vat-add', 'discount', 'commission'] },
+      { name: 'grate', label: 'GST or VAT percent', type: 'number', value: 18, showFor: ['gst-add', 'gst-remove', 'vat-add'] },
+      { name: 'drate', label: 'Discount percent', type: 'number', value: 10, showFor: ['discount'] },
+      { name: 'crate', label: 'Commission percent', type: 'number', value: 5, showFor: ['commission'] },
+      { name: 'mrate', label: 'Markup percent', type: 'number', value: 25, showFor: ['markup'] },
+      { name: 'gain', label: 'Money you gained', type: 'number', showFor: ['roi'] },
+      { name: 'didit', label: 'How many did it', type: 'number', showFor: ['conversion'] },
+      { name: 'visitors', label: 'How many visited', type: 'number', showFor: ['conversion'] },
+      { name: 'want', label: 'Money you want each month', type: 'number', showFor: ['freelance'] },
+      { name: 'costs', label: 'Your costs each month', type: 'number', showFor: ['freelance'] },
+      { name: 'hours', label: 'Billable hours a month', type: 'number', value: 80, showFor: ['freelance'] },
+      { name: 'cost', label: 'Cost or money spent', type: 'number', showFor: ['markup', 'margin', 'profit', 'roas', 'cpc', 'cpm', 'roi'] },
+      { name: 'price', label: 'Selling price for one', type: 'number', showFor: ['margin', 'breakeven'] },
+      { name: 'revenue', label: 'Money that came in', type: 'number', showFor: ['profit', 'roas'] },
+      { name: 'fixed', label: 'Fixed cost to cover', type: 'number', showFor: ['breakeven'] },
+      { name: 'variable', label: 'Cost for one unit', type: 'number', showFor: ['breakeven'] },
+      { name: 'clicks', label: 'Clicks', type: 'number', showFor: ['cpc', 'ctr'] },
+      { name: 'impressions', label: 'Views or impressions', type: 'number', showFor: ['cpm', 'ctr'] },
+      { name: 'watts', label: 'Watts', type: 'number', value: 1000, showFor: ['electricity'] },
+      { name: 'ehours', label: 'Hours used a day', type: 'number', value: 2, showFor: ['electricity'] },
+      { name: 'edays', label: 'Days in the month', type: 'number', value: 30, showFor: ['electricity'] },
+      { name: 'erate', label: 'Rate for one unit (Rs)', type: 'number', value: 7, showFor: ['electricity'] },
+      { name: 'distance', label: 'Distance in km', type: 'number', showFor: ['fuel'] },
+      { name: 'mileage', label: 'Mileage (km per litre)', type: 'number', value: 15, showFor: ['fuel'] },
+      { name: 'fprice', label: 'Price for a litre (Rs)', type: 'number', showFor: ['fuel'] },
+    ],
+    async run({ opts }) {
+      const map = {
+        'gst-add': { amount: 'amount', rate: 'grate' },
+        'gst-remove': { amount: 'amount', rate: 'grate' },
+        'vat-add': { amount: 'amount', rate: 'grate' },
+        discount: { amount: 'amount', rate: 'drate' },
+        commission: { amount: 'amount', rate: 'crate' },
+        markup: { cost: 'cost', rate: 'mrate' },
+        margin: { price: 'price', cost: 'cost' },
+        profit: { cost: 'cost', revenue: 'revenue' },
+        breakeven: { fixed: 'fixed', price: 'price', variable: 'variable' },
+        roi: { amount: 'gain', cost: 'cost' },
+        roas: { cost: 'cost', revenue: 'revenue' },
+        cpc: { cost: 'cost', clicks: 'clicks' },
+        cpm: { cost: 'cost', impressions: 'impressions' },
+        ctr: { clicks: 'clicks', impressions: 'impressions' },
+        conversion: { amount: 'didit', units: 'visitors' },
+        unitprice: {},
+        weighted: {},
+        freelance: { amount: 'want', cost: 'costs', hours: 'hours' },
+        electricity: { watts: 'watts', hours: 'ehours', days: 'edays', rate: 'erate' },
+        fuel: { distance: 'distance', mileage: 'mileage', price: 'fprice' },
+      }[opts.mode] || {};
+      const args = { text: opts.text };
+      for (const [key, field] of Object.entries(map)) args[key] = opts[field];
+      const r = E.moneyCalc(opts.mode, args);
+      const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('working.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'savings-calc', cat: 'business', name: 'Savings and interest calculator', nameBn: 'সঞ্চয় আর সুদের হিসাব', nameHi: 'बचत और ब्याज का हिसाब',
+    desc: 'See what a deposit grows to with simple or compound interest, what a monthly saving adds up to, what inflation does to a price, and what you need to save for a goal.',
+    descBn: 'সরল বা চক্রবৃদ্ধি সুদে জমা কত হবে, মাসে মাসে জমানো টাকা কত হবে, মুদ্রাস্ফীতি দামে কী করে, আর লক্ষ্যে পৌঁছাতে কত জমাতে হবে, দেখে নিন।',
+    descHi: 'साधारण या चक्रवृद्धि ब्याज में जमा कितना बढ़ेगा, हर महीने की बचत कितनी होगी, महंगाई दाम का क्या करती है, और लक्ष्य तक पहुँचने के लिए कितना बचाना है, देखें।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'compound', options: [
+        { v: 'simple', label: 'Simple interest' },
+        { v: 'compound', label: 'Compound interest' },
+        { v: 'sip', label: 'Monthly saving (SIP)' },
+        { v: 'inflation', label: 'What inflation does to a price' },
+        { v: 'rule72', label: 'How long to double (rule of 72)' },
+        { v: 'goal', label: 'Save for a goal' },
+      ] },
+      { name: 'amount', label: 'Amount in rupees', type: 'number', showFor: ['simple', 'compound', 'inflation'] },
+      { name: 'monthly', label: 'Money you put in each month', type: 'number', showFor: ['sip'] },
+      { name: 'target', label: 'Money you want at the end', type: 'number', showFor: ['goal'] },
+      { name: 'rate', label: 'Rate a year (percent)', type: 'number', value: 7, showFor: ['simple', 'compound', 'sip', 'inflation', 'rule72', 'goal'] },
+      { name: 'years', label: 'Years', type: 'number', value: 10, showFor: ['simple', 'compound', 'sip', 'inflation', 'goal'] },
+      { name: 'times', label: 'Times a year interest is added', type: 'number', value: 4, showFor: ['compound'] },
+    ],
+    async run({ opts }) {
+      const args = { rate: opts.rate, years: opts.years, times: opts.times };
+      if (opts.mode === 'sip') args.amount = opts.monthly;
+      else if (opts.mode === 'goal') args.amount = opts.target;
+      else args.amount = opts.amount;
+      const r = E.savingsCalc(opts.mode, args);
+      const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('savings.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'health-calc', cat: 'utilities', name: 'Health calculator', nameBn: 'স্বাস্থ্যের হিসাব', nameHi: 'सेहत का हिसाब',
+    desc: 'Work out BMI, daily calories, how much water to drink, a rough ideal weight, and an exact age in years, months and days.',
+    descBn: 'BMI, দিনে ক্যালরি, কত জল খাবেন, মোটামুটি আদর্শ ওজন, আর বছর-মাস-দিনে ঠিক বয়স বের করুন।',
+    descHi: 'BMI, रोज़ की कैलोरी, कितना पानी पिएँ, लगभग आदर्श वज़न, और साल-महीने-दिन में सही उम्र निकालें।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'bmi', options: [
+        { v: 'bmi', label: 'BMI' },
+        { v: 'calories', label: 'Calories a day' },
+        { v: 'water', label: 'Water a day' },
+        { v: 'ideal', label: 'Ideal weight' },
+        { v: 'age', label: 'Age from a birth date' },
+      ] },
+      { name: 'weight', label: 'Weight in kg', type: 'number', value: 65, showFor: ['bmi', 'calories', 'water'] },
+      { name: 'height', label: 'Height in cm', type: 'number', value: 170, showFor: ['bmi', 'calories', 'ideal'] },
+      { name: 'age', label: 'Age in years', type: 'number', value: 30, showFor: ['calories'] },
+      { name: 'sex', label: 'Sex', type: 'select', value: 'male', showFor: ['calories', 'ideal'], options: [{ v: 'male', label: 'Male' }, { v: 'female', label: 'Female' }] },
+      { name: 'minutes', label: 'Exercise minutes a day', type: 'number', value: 0, showFor: ['water'] },
+      { name: 'date', label: 'Birth date (like 1990-04-17)', type: 'text', showFor: ['age'] },
+    ],
+    async run({ opts }) {
+      const r = E.healthCalc(opts.mode, opts);
+      const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('health.txt', blob, r.rows[0][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'math-calc', cat: 'utilities', name: 'Number calculator', nameBn: 'সংখ্যার হিসাব', nameHi: 'संख्या का हिसाब',
+    desc: 'Average, median and spread, the number that repeats most, percentage change, primes, factors, factorials, GCD and LCM, quadratic roots, fractions, powers, logarithms and remainders.',
+    descBn: 'গড়, মধ্যমান আর ছড়ানো, সবচেয়ে বেশি আসা সংখ্যা, শতাংশ পরিবর্তন, মৌলিক সংখ্যা, উৎপাদক, ফ্যাক্টোরিয়াল, গসাগু ও লসাগু, দ্বিঘাতের মূল, ভগ্নাংশ, ঘাত, লগারিদম আর ভাগশেষ।',
+    descHi: 'औसत, माध्यक और फैलाव, सबसे ज़्यादा आने वाली संख्या, प्रतिशत बदलाव, अभाज्य संख्याएँ, गुणनखंड, फैक्टोरियल, म.स. और ल.स., द्विघात के मूल, भिन्न, घात, लघुगणक और शेषफल।',
+    accept: '', multiple: false, noFiles: true,
+    textInput: 'Numbers separated by spaces or commas (or one fraction like 3/4)',
+    textPlaceholder: '12 18 25 25 31\n\nFor a fraction: 18/24',
+    textFor: ['average', 'mode', 'fraction'],
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'average', options: [
+        { v: 'average', label: 'Average, median and spread' },
+        { v: 'mode', label: 'Number that repeats most' },
+        { v: 'pctchange', label: 'Percentage change' },
+        { v: 'prime', label: 'Is it a prime number' },
+        { v: 'factors', label: 'Factors of a number' },
+        { v: 'factorial', label: 'Factorial' },
+        { v: 'gcdlcm', label: 'GCD and LCM' },
+        { v: 'quadratic', label: 'Quadratic equation roots' },
+        { v: 'fraction', label: 'Fraction to decimal and percent' },
+        { v: 'power', label: 'Power and root' },
+        { v: 'log', label: 'Logarithm' },
+        { v: 'modulo', label: 'Remainder' },
+        { v: 'golden', label: 'Golden ratio check' },
+      ] },
+      { name: 'from', label: 'From', type: 'number', showFor: ['pctchange'] },
+      { name: 'to', label: 'To', type: 'number', showFor: ['pctchange'] },
+      { name: 'n1', label: 'First number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden'] },
+      { name: 'n2', label: 'Second number', type: 'number', showFor: ['gcdlcm', 'modulo', 'power', 'golden'] },
+      { name: 'pn', label: 'The number', type: 'number', showFor: ['prime', 'factors', 'factorial', 'log'] },
+      { name: 'lb', label: 'Base (leave empty for 10)', type: 'number', showFor: ['log'] },
+      { name: 'qa', label: 'a (the x² number)', type: 'number', value: 1, showFor: ['quadratic'] },
+      { name: 'qb', label: 'b (the x number)', type: 'number', value: -3, showFor: ['quadratic'] },
+      { name: 'qc', label: 'c (the plain number)', type: 'number', value: 2, showFor: ['quadratic'] },
+    ],
+    async run({ opts }) {
+      const map = {
+        pctchange: { a: 'from', b: 'to' },
+        prime: { a: 'pn' },
+        factors: { a: 'pn' },
+        factorial: { a: 'pn' },
+        log: { a: 'pn', b: 'lb' },
+        quadratic: { a: 'qa', b: 'qb', c: 'qc' },
+        gcdlcm: { a: 'n1', b: 'n2' },
+        modulo: { a: 'n1', b: 'n2' },
+        power: { a: 'n1', b: 'n2' },
+        golden: { a: 'n1', b: 'n2' },
+      }[opts.mode] || {};
+      const args = { text: opts.text };
+      for (const [key, field] of Object.entries(map)) args[key] = opts[field];
+      const r = E.mathCalc(opts.mode, args);
+      const body = r.rows.map(([k, v]) => k + '\n  ' + v).join('\n') + '\n\nHOW THIS IS WORKED OUT\n' + r.working + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('answer.txt', blob, r.rows[r.rows.length - 1][1] + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;
