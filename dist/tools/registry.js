@@ -274,6 +274,176 @@ export const tools = [
       return res;
     },
   },
+  /* ---------------- IMAGES (B5 icons and info) ---------------- */
+  {
+    slug: 'app-icon', cat: 'image', name: 'Icon from a letter or emoji', nameBn: 'অক্ষর বা ইমোজি থেকে আইকন', nameHi: 'अक्षर या इमोजी से आइकन',
+    desc: 'Type one letter or paste an emoji and get a full icon set: nine PNG sizes plus a Windows .ico, zipped.',
+    descBn: 'একটি অক্ষর লিখুন বা ইমোজি দিন, পুরো আইকন সেট পাবেন: নয়টি PNG মাপ আর একটি .ico, ZIP-এ।',
+    descHi: 'एक अक्षर लिखें या इमोजी दें, पूरा आइकन सेट मिलेगा: नौ PNG साइज़ और एक .ico, ZIP में।',
+    accept: 'image/*', multiple: false, noFiles: true,
+    textInput: 'Letter or emoji (one or two characters)',
+    textPlaceholder: 'A',
+    fields: [
+      { name: 'bg', label: 'Background colour', type: 'color', value: '#087f70' },
+      { name: 'color', label: 'Letter colour', type: 'color', value: '#ffffff' },
+      { name: 'radius', label: 'Rounded corners (%)', type: 'number', value: 22 },
+    ],
+    async run({ opts }) {
+      const glyph = (opts.text || 'A').trim().slice(0, 2) || 'A';
+      const master = E.iconFromLetter(glyph, { bg: opts.bg, color: opts.color, size: 512, radius: +opts.radius });
+      const pngs = await E.iconSet(master);
+      const ico = E.icoEncode(pngs.filter((p) => p.size <= 256));
+      const entries = pngs.map((p) => ({ name: 'icon-' + p.size + '.png', bytes: p.bytes }));
+      entries.push({ name: 'favicon.ico', bytes: ico });
+      const zip = E.zipFiles(entries);
+      const res = [out('app-icon.zip', E.toBlob(zip, 'application/zip'), pngs.length + ' PNG icons plus favicon.ico · ' + E.fmtKB(zip.length))];
+      const big = pngs[pngs.length - 1];
+      res.push(out('icon-512.png', E.toBlob(big.bytes, 'image/png'), '512 x 512 preview'));
+      return res;
+    },
+  },
+  {
+    slug: 'image-info', cat: 'image', name: 'What is inside this image', nameBn: 'এই ছবিতে কী আছে', nameHi: 'इस तस्वीर में क्या है',
+    desc: 'Pixels, aspect ratio, size on disk, average colour, see-through areas, plus a base64 copy and an ASCII art version.',
+    descBn: 'পিক্সেল, অনুপাত, ফাইলের মাপ, গড় রঙ, স্বচ্ছ অংশ, সাথে base64 কপি আর ASCII ছবি।',
+    descHi: 'पिक्सेल, अनुपात, फ़ाइल का आकार, औसत रंग, पारदर्शी हिस्से, साथ में base64 कॉपी और ASCII तस्वीर।',
+    accept: 'image/*', multiple: false,
+    fields: [
+      { name: 'asciiWidth', label: 'ASCII width (characters)', type: 'number', value: 90 },
+      { name: 'base64', label: 'Also make a base64 text file', type: 'select', value: 'yes', options: [{ v: 'yes', label: 'Yes' }, { v: 'no', label: 'No, it can be huge' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const img = await E.loadImage(f);
+      const res = [];
+      const report = E.imageReport(img, f);
+      const rb = E.toBlob(new TextEncoder().encode(report), 'text/plain');
+      res.push(out(E.baseName(f.name) + '-info.txt', rb, 'dimensions, ratio, colour · ' + E.fmtKB(rb.size)));
+      const art = E.asciiArt(img, { width: +opts.asciiWidth || 90 });
+      const ab = E.toBlob(new TextEncoder().encode(art), 'text/plain');
+      res.push(out(E.baseName(f.name) + '-ascii.txt', ab, art.split('\n').length + ' lines of ASCII art'));
+      if (opts.base64 === 'yes') {
+        const b64 = await E.toBase64Text(f, f.name);
+        const bb = E.toBlob(new TextEncoder().encode(b64), 'text/plain');
+        res.push(out(E.baseName(f.name) + '-base64.txt', bb, 'data URL · ' + E.fmtKB(bb.size)));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'signature-clean', cat: 'image', name: 'Clean a photographed signature', nameBn: 'ছবি তোলা সই পরিষ্কার করুন', nameHi: 'खींची हुई तस्वीर से हस्ताक्षर साफ़ करें',
+    desc: 'Turn a phone photo of a signature into black ink on pure white, trimmed to the ink, ready for a form.',
+    descBn: 'ফোনে তোলা সইয়ের ছবিকে সাদা কাগজে কালো কালিতে বদলান, কালির মাপে কাটা, ফর্মের জন্য তৈরি।',
+    descHi: 'फ़ोन से खींची हस्ताक्षर की तस्वीर को सफ़ेद कागज़ पर काली स्याही में बदलें, स्याही के नाप पर कटा, फ़ॉर्म के लिए तैयार।',
+    accept: 'image/*', multiple: false,
+    fields: [
+      { name: 'threshold', label: 'Ink sensitivity (0.2 light pencil, 0.8 dark pen)', type: 'number', value: 0.62 },
+      { name: 'trim', label: 'Trim the empty paper away', type: 'select', value: 'yes', options: [{ v: 'yes', label: 'Yes' }, { v: 'no', label: 'No' }] },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/png', options: [{ v: 'image/png', label: 'PNG (sharpest)' }, { v: 'image/jpeg', label: 'JPG (smaller)' }] },
+    ],
+    warn: 'A signature cut to pure black and white cannot be shaded. If the pen was faint, raise the sensitivity and check the result before sending it anywhere.',
+    async run({ files, opts }) {
+      const f = files[0];
+      const img = await E.loadImage(f);
+      const r = E.cleanSignature(img, { threshold: +opts.threshold || 0.62, trim: opts.trim === 'yes' });
+      const blob = await E.canvasToBlob(r.canvas, opts.format, 0.92);
+      const ext = opts.format === 'image/png' ? 'png' : 'jpg';
+      return [out(E.baseName(f.name) + '-clean.' + ext, blob, `${r.canvas.width}×${r.canvas.height}` + (r.trimmed ? ' · trimmed to the ink' : '') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'placeholder', cat: 'image', name: 'Blank placeholder image', nameBn: 'ফাঁকা প্লেসহোল্ডার ছবি', nameHi: 'खाली प्लेसहोल्डर तस्वीर',
+    desc: 'A plain image of any size with your words in the middle, for a mock-up or a missing photo slot.',
+    descBn: 'যে কোনো মাপের সাধারণ ছবি, মাঝখানে আপনার লেখা - মক-আপ বা খালি জায়গার জন্য।',
+    descHi: 'किसी भी साइज़ की सादी तस्वीर, बीच में आपका लिखा - मॉक-अप या खाली जगह के लिए।',
+    accept: 'image/*', multiple: false, noFiles: true,
+    textInput: 'Words in the middle (leave empty to show the size)',
+    textPlaceholder: '800 × 600',
+    fields: [
+      { name: 'width', label: 'Width in pixels', type: 'number', value: 800 },
+      { name: 'height', label: 'Height in pixels', type: 'number', value: 600 },
+      { name: 'bg', label: 'Background', type: 'color', value: '#e6eeeb' },
+      { name: 'color', label: 'Text colour', type: 'color', value: '#0b3d2e' },
+      { name: 'radius', label: 'Rounded corners (%)', type: 'number', value: 0 },
+      { name: 'grid', label: 'Faint grid lines', type: 'select', value: 'no', options: [{ v: 'no', label: 'No' }, { v: 'yes', label: 'Yes' }] },
+    ],
+    async run({ opts }) {
+      const c = E.placeholderImage({ width: +opts.width, height: +opts.height, bg: opts.bg, color: opts.color, text: (opts.text || '').trim(), radius: +opts.radius, grid: opts.grid === 'yes' });
+      const blob = await E.canvasToBlob(c, 'image/png');
+      return [out('placeholder-' + c.width + 'x' + c.height + '.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'colour-blind-check', cat: 'image', name: 'Colour blindness check', nameBn: 'রঙ দেখার পরীক্ষা', nameHi: 'रंग दृष्टि जाँच',
+    desc: 'See a chart or a poster the way red-blind, green-blind and blue-blind readers see it, all four in one image.',
+    descBn: 'একটি চার্ট বা পোস্টার লাল-অন্ধ, সবুজ-অন্ধ আর নীল-অন্ধ চোখে কেমন দেখায় - চারটি একসাথে।',
+    descHi: 'कोई चार्ट या पोस्टर लाल-अंध, हरे-अंध और नीले-अंध पाठकों को कैसा दिखता है - चारों एक तस्वीर में।',
+    accept: 'image/*', multiple: false,
+    fields: [],
+    warn: 'This is a good enough check for charts and posters, not a medical test.',
+    async run({ files }) {
+      const f = files[0];
+      const img = await E.loadImage(f);
+      const c = E.colourBlindSheet(img);
+      const blob = await E.canvasToBlob(c, 'image/png');
+      return [out(E.baseName(f.name) + '-colour-check.png', blob, `${c.width}×${c.height} · four views · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'layout-studio', cat: 'image', name: 'Join, split or shape photos', nameBn: 'ছবি জোড়া, ভাগ বা আকৃতি দিন', nameHi: 'तस्वीरें जोड़ें, बाँटें या आकार दें',
+    desc: 'Contact sheet, sprite strip, split into a grid, circle crop or rounded corners, all in one tool.',
+    descBn: 'কনট্যাক্ট শিট, স্প্রাইট স্ট্রিপ, গ্রিডে ভাগ, গোল ক্রপ বা গোল কোণা - সব এক টুলে।',
+    descHi: 'कॉन्टैक्ट शीट, स्प्राइट स्ट्रिप, ग्रिड में बाँटना, गोल क्रॉप या गोल कोने - सब एक टूल में।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', value: 'contact', options: [
+        { v: 'contact', label: 'Contact sheet (grid of all photos)' }, { v: 'sprite', label: 'Sprite strip (side by side, no gaps)' },
+        { v: 'split', label: 'Split one photo into a grid' }, { v: 'circle', label: 'Circle crop' }, { v: 'rounded', label: 'Rounded corners' },
+      ] },
+      { name: 'cols', label: 'Columns (contact sheet)', type: 'number', value: 3 },
+      { name: 'cell', label: 'Largest cell width in pixels', type: 'number', value: 400 },
+      { name: 'gap', label: 'Gap in pixels', type: 'number', value: 12 },
+      { name: 'grid', label: 'Grid to split into', type: 'select', value: '2x2', options: [{ v: '2x2', label: '2 x 2' }, { v: '3x3', label: '3 x 3' }, { v: '2x3', label: '2 x 3' }, { v: '4x4', label: '4 x 4' }, { v: '1x2', label: '1 x 2 (top and bottom)' }, { v: '2x1', label: '2 x 1 (left and right)' }] },
+      { name: 'radius', label: 'Corner roundness (%)', type: 'number', value: 25 },
+      { name: 'bg', label: 'Background', type: 'color', value: '#ffffff' },
+    ],
+    async run({ files, opts }) {
+      const items = [];
+      for (const f of files) items.push(await E.loadImage(f));
+      const made = await E.layoutImages(items, { mode: opts.mode, cols: +opts.cols, gap: +opts.gap, cell: +opts.cell, bg: opts.bg, radius: +opts.radius, grid: opts.grid });
+      const res = [];
+      for (const m of made) {
+        const blob = await E.canvasToBlob(m.canvas, m.canvas.width * m.canvas.height > 2000000 || opts.mode === 'circle' || opts.mode === 'rounded' ? 'image/png' : 'image/jpeg', 0.92);
+        const ext = blob.type === 'image/png' ? 'png' : 'jpg';
+        res.push(out(E.baseName(files[0].name) + '-' + m.name + '.' + ext, blob, `${m.canvas.width}×${m.canvas.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'crop-ratio', cat: 'image', name: 'Crop to a fixed shape', nameBn: 'নির্দিষ্ট অনুপাতে কাটুন', nameHi: 'तय अनुपात में काटें',
+    desc: 'Square, 4:3, 16:9, portrait, or a passport 35x45, from the middle, the top or the bottom.',
+    descBn: 'বর্গাকার, ৪:৩, ১৬:৯, খাড়া, বা পাসপোর্ট ৩৫x৪৫ - মাঝ, উপর বা নিচ থেকে।',
+    descHi: 'वर्ग, 4:3, 16:9, खड़ा, या पासपोर्ट 35x45 - बीच, ऊपर या नीचे से।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'ratio', label: 'Shape', type: 'select', value: '1:1', options: [
+        { v: '1:1', label: 'Square (1:1)' }, { v: '4:3', label: 'Photo (4:3)' }, { v: '3:4', label: 'Portrait (3:4)' },
+        { v: '16:9', label: 'Wide (16:9)' }, { v: '9:16', label: 'Story (9:16)' }, { v: '3:2', label: 'Camera (3:2)' }, { v: '35:45', label: 'Passport (35:45)' },
+      ] },
+      { name: 'focus', label: 'Which part to keep', type: 'select', value: 'center', options: [{ v: 'center', label: 'The middle' }, { v: 'top', label: 'The top' }, { v: 'bottom', label: 'The bottom' }, { v: 'left', label: 'The left' }, { v: 'right', label: 'The right' }] },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.cropToRatio(img, { ratio: opts.ratio, focus: opts.focus });
+        const blob = await E.canvasToBlob(c, 'image/jpeg', 0.92);
+        res.push(out(E.baseName(f.name) + '-cropped.jpg', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
   /* ---------------- PDF ---------------- */
   {
     slug: 'merge-pdf', cat: 'pdf', name: 'Merge PDFs', nameBn: 'PDF জোড়া লাগান', nameHi: 'PDF जोड़ें',
@@ -584,8 +754,8 @@ export const tools = [
     },
   },
   {
-    slug: 'favicon-set', cat: 'image', name: 'Favicon set', nameBn: 'ফ্যাভিকন সেট', nameHi: 'फ़ेविकॉन सेट',
-    desc: 'Nine PNG icons from 16 to 512 px, zipped, for a website or app.',
+    slug: 'favicon-set', cat: 'image', name: 'Favicon set from a picture', nameBn: 'ছবি থেকে ফ্যাভিকন সেট', nameHi: 'तस्वीर से फ़ेविकॉन सेट',
+    desc: 'Nine PNG icons from 16 to 512 px plus a Windows .ico, zipped, for a website or app.',
     descBn: '১৬ থেকে ৫১২ পিক্সেল, নয়টা PNG আইকন, ZIP-এ।',
     descHi: '16 से 512 पिक्सेल, नौ PNG आइकन, ZIP में।',
     accept: 'image/*', multiple: false,
@@ -595,8 +765,10 @@ export const tools = [
       const icons = await E.faviconSet(img);
       const entries = [];
       for (const i of icons) entries.push({ name: i.name, bytes: await E.toBytes(i.blob) });
+      const pngs = await E.iconSet(img, { sizes: [16, 32, 48, 64, 128, 256] });
+      entries.push({ name: 'favicon.ico', bytes: E.icoEncode(pngs) });
       const zip = E.zipFiles(entries);
-      const res = [out('favicons.zip', E.toBlob(zip, 'application/zip'), icons.length + ' PNG icons · ' + E.fmtKB(zip.length))];
+      const res = [out('favicons.zip', E.toBlob(zip, 'application/zip'), icons.length + ' PNG icons plus favicon.ico · ' + E.fmtKB(zip.length))];
       for (const i of icons.slice(-2)) res.push(out(i.name, i.blob, E.fmtKB(i.blob.size)));
       return res;
     },

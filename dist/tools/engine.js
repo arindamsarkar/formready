@@ -1425,6 +1425,319 @@ export function deviceMockup(img, { device = 'browser', back = '#eef2f1', paddin
   return c;
 }
 
+/* ---------- B5: icons, info, layouts ---------- */
+export function iconFromLetter(text, { bg = '#087f70', color = '#ffffff', size = 512, radius = 22, font = 'system-ui' } = {}) {
+  const s = Math.max(16, Math.min(1024, +size || 512));
+  const c = canvas(s, s);
+  const ctx = c.getContext('2d');
+  const r = (Math.min(50, Math.max(0, +radius)) / 100) * s;
+  roundRect(ctx, 0, 0, s, s, r);
+  const lg = ctx.createLinearGradient(0, 0, s, s);
+  lg.addColorStop(0, bg);
+  lg.addColorStop(1, shade(bg, -0.18));
+  ctx.fillStyle = lg;
+  ctx.fill();
+  const glyph = String(text || 'A').slice(0, 2);
+  let fs = Math.round(s * (glyph.length > 1 ? 0.42 : 0.56));
+  ctx.font = 'bold ' + fs + 'px ' + font + ', "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+  while (fs > 8 && ctx.measureText(glyph).width > s * 0.78) { fs -= Math.max(1, Math.round(s * 0.01)); ctx.font = 'bold ' + fs + 'px ' + font + ', "Apple Color Emoji", "Segoe UI Emoji", sans-serif'; }
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(glyph, s / 2, s / 2 + fs * 0.04);
+  return c;
+}
+
+function shade(hex, amt) {
+  const h = String(hex).replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((x) => x + x).join('') : h, 16);
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  const r = clamp(((n >> 16) & 255) * (1 + amt));
+  const g = clamp(((n >> 8) & 255) * (1 + amt));
+  const b = clamp((n & 255) * (1 + amt));
+  return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+export function icoEncode(items) {
+  const head = new Uint8Array(6 + items.length * 16);
+  const dv = new DataView(head.buffer);
+  dv.setUint16(0, 0, true);
+  dv.setUint16(2, 1, true);
+  dv.setUint16(4, items.length, true);
+  let offset = head.length;
+  items.forEach((it, i) => {
+    const p = 6 + i * 16;
+    head[p] = it.size >= 256 ? 0 : it.size;
+    head[p + 1] = it.size >= 256 ? 0 : it.size;
+    head[p + 2] = 0;
+    head[p + 3] = 0;
+    dv.setUint16(p + 4, 1, true);
+    dv.setUint16(p + 6, 32, true);
+    dv.setUint32(p + 8, it.bytes.length, true);
+    dv.setUint32(p + 12, offset, true);
+    offset += it.bytes.length;
+  });
+  const total = offset;
+  const buf = new Uint8Array(total);
+  buf.set(head, 0);
+  let at = head.length;
+  for (const it of items) { buf.set(it.bytes, at); at += it.bytes.length; }
+  return buf;
+}
+
+export async function iconSet(img, { sizes = [16, 32, 48, 64, 128, 180, 192, 256, 512], square = true } = {}) {
+  const pngs = [];
+  for (const s of sizes) {
+    const c = square ? drawImage(img, { width: s, height: s, fit: 'cover' }) : drawImage(img, { width: s });
+    pngs.push({ size: s, bytes: await toBytes(await canvasToBlob(c, 'image/png')) });
+  }
+  return pngs;
+}
+
+export function asciiArt(img, { width = 80 } = {}) {
+  const w = Math.max(20, Math.min(200, +width || 80));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const h = Math.max(1, Math.round(((ih * w) / iw) * 0.5));
+  const small = canvas(w, h);
+  small.getContext('2d').drawImage(img, 0, 0, w, h);
+  const d = small.getContext('2d').getImageData(0, 0, w, h).data;
+  const ramp = ' .:-=+*#%@';
+  const lines = [];
+  for (let y = 0; y < h; y++) {
+    let line = '';
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      line += ramp[Math.min(ramp.length - 1, Math.round((1 - lum) * (ramp.length - 1)))];
+    }
+    lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+export function imageReport(img, file) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h);
+  c.getContext('2d').drawImage(img, 0, 0);
+  const d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const colours = new Set();
+  let r = 0, g = 0, b = 0, clear = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    r += d[i]; g += d[i + 1]; b += d[i + 2];
+    if (d[i + 3] < 250) clear++;
+    if (i % 400 === 0) colours.add((d[i] >> 3) + ',' + (d[i + 1] >> 3) + ',' + (d[i + 2] >> 3));
+  }
+  const px = w * h;
+  const mean = [Math.round(r / px), Math.round(g / px), Math.round(b / px)];
+  const hex = '#' + mean.map((v) => v.toString(16).padStart(2, '0')).join('');
+  const gcd = (a, b2) => (b2 ? gcd(b2, a % b2) : a);
+  const gg = gcd(w, h) || 1;
+  const lines = [];
+  lines.push('Name: ' + (file && file.name ? file.name : 'image'));
+  lines.push('Type: ' + (file && file.type ? file.type : 'unknown'));
+  lines.push('Size on disk: ' + (file && file.size ? fmtKB(file.size) : 'unknown'));
+  lines.push('Pixels: ' + w + ' x ' + h + ' (' + (px / 1000).toFixed(px > 999999 ? 0 : 1) + ' thousand pixels)');
+  lines.push('Aspect ratio: ' + (w / gg) + ':' + (h / gg) + ' (' + (w / h).toFixed(3) + ')');
+  lines.push('Average colour: ' + hex + ' · rgb(' + mean.join(', ') + ')');
+  lines.push('Colours seen (sampled): about ' + colours.size * 8);
+  lines.push('See-through pixels: ' + (clear ? Math.round((clear / px) * 100) + '%' : 'none'));
+  if (file && file.lastModified) lines.push('Last changed on this device: ' + new Date(file.lastModified).toLocaleString());
+  lines.push('');
+  lines.push('A phone photo also carries EXIF data (camera, date, sometimes GPS). This page reads the picture itself and does not decode EXIF, so nothing hidden is shown here.');
+  return lines.join('\n');
+}
+
+export async function toBase64Text(blob, name = 'image') {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  const url = 'data:' + (blob.type || 'application/octet-stream') + ';base64,' + btoa(bin);
+  return 'File: ' + name + '\nType: ' + blob.type + '\nBytes: ' + blob.size + '\n\n' + url + '\n';
+}
+
+export function cleanSignature(img, { threshold = 0.6, trim = true, pad = 8, ink = '#000000' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const src = canvas(w, h, '#ffffff');
+  const sctx = src.getContext('2d');
+  sctx.fillStyle = '#ffffff'; sctx.fillRect(0, 0, w, h);
+  sctx.drawImage(img, 0, 0);
+  const im = sctx.getImageData(0, 0, w, h);
+  const d = im.data;
+  const t = Math.max(0.05, Math.min(0.95, +threshold));
+  let minX = w, minY = h, maxX = 0, maxY = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      const isInk = lum < t;
+      if (isInk) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      const v = isInk ? 0 : 255;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+  sctx.putImageData(im, 0, 0);
+  if (trim && maxX > minX && maxY > minY) {
+    const cw = maxX - minX + 1 + pad * 2, chh = maxY - minY + 1 + pad * 2;
+    const out = canvas(cw, chh, '#ffffff');
+    out.getContext('2d').drawImage(src, minX - pad, minY - pad, cw, chh, 0, 0, cw, chh);
+    return { canvas: out, trimmed: true, ink: maxX - minX + 1 };
+  }
+  return { canvas: src, trimmed: false, ink: 0 };
+}
+
+export function placeholderImage({ width = 800, height = 600, bg = '#e6eeeb', color = '#0b3d2e', text = '', radius = 0, grid = false } = {}) {
+  const w = Math.max(16, Math.min(4000, +width || 800));
+  const h = Math.max(16, Math.min(4000, +height || 600));
+  const c = canvas(w, h, bg);
+  const ctx = c.getContext('2d');
+  if (grid) {
+    ctx.strokeStyle = 'rgba(0,0,0,.08)';
+    ctx.lineWidth = Math.max(1, Math.round(Math.min(w, h) / 400));
+    for (let x = 0; x < w; x += Math.max(16, w / 16)) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y < h; y += Math.max(16, h / 16)) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  }
+  const label = text || w + ' × ' + h;
+  let fs = Math.round(Math.min(w, h) * 0.18);
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold ' + fs + 'px system-ui, -apple-system, Segoe UI, sans-serif';
+  while (fs > 8 && ctx.measureText(label).width > w * 0.86) { fs -= 2; ctx.font = 'bold ' + fs + 'px system-ui, -apple-system, Segoe UI, sans-serif'; }
+  ctx.fillText(label, w / 2, h / 2);
+  if (+radius > 0) {
+    const r = (Math.min(50, +radius) / 100) * Math.min(w, h) * 0.5;
+    const out = canvas(w, h);
+    const octx = out.getContext('2d');
+    roundRect(octx, 0, 0, w, h, r);
+    octx.clip();
+    octx.drawImage(c, 0, 0);
+    return out;
+  }
+  return c;
+}
+
+const CB_MATRICES = {
+  protanopia: [[0.567, 0.433, 0], [0.558, 0.442, 0], [0, 0.242, 0.758]],
+  deuteranopia: [[0.625, 0.375, 0], [0.7, 0.3, 0], [0, 0.3, 0.7]],
+  tritanopia: [[0.95, 0.05, 0], [0, 0.433, 0.567], [0, 0.475, 0.525]],
+};
+
+export function colourBlindView(img, kind = 'protanopia') {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const m = CB_MATRICES[kind] || CB_MATRICES.protanopia;
+  const im = ctx.getImageData(0, 0, w, h);
+  const d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    d[i] = Math.max(0, Math.min(255, m[0][0] * r + m[0][1] * g + m[0][2] * b));
+    d[i + 1] = Math.max(0, Math.min(255, m[1][0] * r + m[1][1] * g + m[1][2] * b));
+    d[i + 2] = Math.max(0, Math.min(255, m[2][0] * r + m[2][1] * g + m[2][2] * b));
+  }
+  ctx.putImageData(im, 0, 0);
+  return c;
+}
+
+export function colourBlindSheet(img) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const cell = Math.round(w / 2);
+  const scale = cell / w;
+  const ch = Math.round(h * scale);
+  const c = canvas(cell * 2, ch * 2, '#ffffff');
+  const ctx = c.getContext('2d');
+  const put = (source, x, y, label) => {
+    ctx.drawImage(source, x, y, cell, ch);
+    ctx.fillStyle = 'rgba(0,0,0,.62)';
+    const lh = Math.max(18, Math.round(ch * 0.09));
+    ctx.fillRect(x, y, cell, lh);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold ' + Math.round(lh * 0.6) + 'px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 10, y + lh / 2);
+  };
+  put(img, 0, 0, 'As it is');
+  put(colourBlindView(img, 'protanopia'), cell, 0, 'Red-blind (protanopia)');
+  put(colourBlindView(img, 'deuteranopia'), 0, ch, 'Green-blind (deuteranopia)');
+  put(colourBlindView(img, 'tritanopia'), cell, ch, 'Blue-blind (tritanopia)');
+  return c;
+}
+
+export function cropToRatio(img, { ratio = '1:1', focus = 'center' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const parts = String(ratio).split(':').map(Number);
+  const target = (parts[0] || 1) / (parts[1] || 1);
+  let cw = w, ch = h;
+  if (w / h > target) cw = Math.round(h * target);
+  else ch = Math.round(w / target);
+  const x = focus === 'left' ? 0 : focus === 'right' ? w - cw : Math.round((w - cw) / 2);
+  const y = focus === 'top' ? 0 : focus === 'bottom' ? h - ch : Math.round((h - ch) / 2);
+  const c = canvas(cw, ch, '#ffffff');
+  c.getContext('2d').drawImage(img, x, y, cw, ch, 0, 0, cw, ch);
+  return c;
+}
+
+export async function layoutImages(items, { mode = 'contact', cols = 3, gap = 12, bg = '#ffffff', radius = 0, cell = 400, grid = '2x2' } = {}) {
+  if (mode === 'split') {
+    const [gx, gy] = String(grid).split('x').map((n) => Math.max(1, +n || 1));
+    const res = [];
+    for (const it of items) {
+      const w = it.naturalWidth || it.width, h = it.naturalHeight || it.height;
+      const tw = Math.floor(w / gx), th = Math.floor(h / gy);
+      for (let y = 0; y < gy; y++) {
+        for (let x = 0; x < gx; x++) {
+          const c = canvas(tw, th);
+          c.getContext('2d').drawImage(it, x * tw, y * th, tw, th, 0, 0, tw, th);
+          res.push({ canvas: c, name: 'part-' + (y * gx + x + 1) });
+        }
+      }
+    }
+    return res;
+  }
+  if (mode === 'circle' || mode === 'rounded') {
+    const res = [];
+    for (const it of items) {
+      const w = it.naturalWidth || it.width, h = it.naturalHeight || it.height;
+      const s = Math.min(w, h);
+      const c = canvas(s, s);
+      const ctx = c.getContext('2d');
+      if (mode === 'circle') { ctx.beginPath(); ctx.arc(s / 2, s / 2, s / 2, 0, Math.PI * 2); }
+      else roundRect(ctx, 0, 0, s, s, (Math.min(50, +radius) / 100) * s);
+      ctx.clip();
+      ctx.drawImage(it, (w - s) / 2, (h - s) / 2, s, s, 0, 0, s, s);
+      res.push({ canvas: c, name: mode });
+    }
+    return res;
+  }
+  const cw = Math.max(40, +cell || 400);
+  const scale = Math.min(1, cw / Math.max(...items.map((i) => i.naturalWidth || i.width)));
+  const sizes = items.map((i) => ({ w: Math.round((i.naturalWidth || i.width) * scale), h: Math.round((i.naturalHeight || i.height) * scale) }));
+  if (mode === 'sprite') {
+    const tw = sizes.reduce((a, s) => a + s.w, 0);
+    const th = Math.max(...sizes.map((s) => s.h));
+    const c = canvas(tw, th, bg);
+    let x = 0;
+    items.forEach((it, i) => { c.getContext('2d').drawImage(it, x, Math.round((th - sizes[i].h) / 2), sizes[i].w, sizes[i].h); x += sizes[i].w; });
+    return [{ canvas: c, name: 'sprite' }];
+  }
+  const n = items.length;
+  const useCols = Math.max(1, Math.min(n, +cols || 3));
+  const rows = Math.ceil(n / useCols);
+  const cellW = Math.max(...sizes.map((s) => s.w));
+  const cellH = Math.max(...sizes.map((s) => s.h));
+  const c = canvas(useCols * cellW + (useCols + 1) * gap, rows * cellH + (rows + 1) * gap, bg);
+  const ctx = c.getContext('2d');
+  items.forEach((it, i) => {
+    const cx = gap + (i % useCols) * (cellW + gap);
+    const cy = gap + Math.floor(i / useCols) * (cellH + gap);
+    ctx.drawImage(it, cx + Math.round((cellW - sizes[i].w) / 2), cy + Math.round((cellH - sizes[i].h) / 2), sizes[i].w, sizes[i].h);
+  });
+  return [{ canvas: c, name: 'sheet' }];
+}
 /* ---------- synthetic sample files (for "try a sample") ---------- */
 export async function syntheticFile(kind) {
   if (kind === 'pdf') {

@@ -745,6 +745,114 @@ await test('all five device frames draw', async () => {
   return seen.join(', ');
 });
 
+
+const pxA = (c, x, y) => { const d = c.getContext('2d').getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2], d[3]]; };
+
+await test('letter icon makes nine sizes and a real .ico', async () => {
+  const master = E.iconFromLetter('A', { bg: '#087f70', color: '#ffffff', size: 512 });
+  if (master.width !== 512) throw new Error('master size ' + master.width);
+  const centre = pxA(master, 256, 256);
+  if (centre[0] > 200 && centre[1] > 200) throw new Error('no letter drawn in the middle');
+  const pngs = await E.iconSet(master);
+  if (pngs.length !== 9) throw new Error('sizes ' + pngs.length);
+  const ico = E.icoEncode(pngs.filter((p) => p.size <= 256));
+  const dv = new DataView(ico.buffer);
+  if (dv.getUint16(0, true) !== 0 || dv.getUint16(2, true) !== 1) throw new Error('not an icon directory');
+  if (dv.getUint16(4, true) !== 8) throw new Error('entries ' + dv.getUint16(4, true));
+  const firstOff = dv.getUint32(6 + 12, true);
+  if (ico[firstOff] !== 0x89 || ico[firstOff + 1] !== 0x50) throw new Error('first image is not PNG');
+  return '9 PNG sizes, ico with 8 images, ' + E.fmtKB(ico.length);
+});
+
+await test('image report reads size and ratio', async () => {
+  const img = await imgOnce();
+  const rep = E.imageReport(img, new File([], 'photo.jpg', { type: 'image/jpeg' }));
+  if (!rep.includes('1200 x 1600')) throw new Error('pixels line missing');
+  if (!rep.includes('3:4')) throw new Error('ratio missing');
+  if (!rep.includes('Average colour')) throw new Error('colour line missing');
+  return rep.split('\n')[3];
+});
+
+await test('ascii art and base64 come out as text', async () => {
+  const img = await imgOnce();
+  const art = E.asciiArt(img, { width: 40 });
+  const lines = art.split('\n');
+  if (lines.length < 10) throw new Error('too few lines');
+  if (lines[0].length !== 40) throw new Error('line width ' + lines[0].length);
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const b64 = await E.toBase64Text(f, 'photo.jpg');
+  if (!b64.includes('data:image/jpeg;base64,')) throw new Error('no data URL');
+  return lines.length + ' lines of art, base64 ' + E.fmtKB(b64.length);
+});
+
+await test('signature clean keeps the ink and trims the paper', async () => {
+  const c = E.canvas(600, 200, '#f4f4f0');
+  const ctx = c.getContext('2d');
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 4; ctx.beginPath();
+  for (let i = 0; i < 30; i++) ctx.lineTo(150 + i * 10, 100 + Math.sin(i / 2) * 20);
+  ctx.stroke();
+  const img = await E.loadImage(await canvasToFile(c, 'sig.jpg'));
+  const r = E.cleanSignature(img, { threshold: 0.62, trim: true });
+  if (!r.trimmed) throw new Error('paper not trimmed');
+  if (r.canvas.width >= 600) throw new Error('width ' + r.canvas.width);
+  let ink = 0, white = 0;
+  const d = r.canvas.getContext('2d').getImageData(0, 0, r.canvas.width, r.canvas.height).data;
+  for (let i = 0; i < d.length; i += 4) { if (d[i] < 10) ink++; else if (d[i] > 250) white++; }
+  if (ink < 100) throw new Error('ink lost: ' + ink);
+  if (white < d.length / 4 / 2) throw new Error('background not white');
+  return r.canvas.width + 'x' + r.canvas.height + ', ' + ink + ' ink pixels kept';
+});
+
+await test('placeholder draws its size in the middle', async () => {
+  const c = E.placeholderImage({ width: 400, height: 300, bg: '#e6eeeb', color: '#0b3d2e', text: '' });
+  if (c.width !== 400 || c.height !== 300) throw new Error('size ' + c.width + 'x' + c.height);
+  const corner = pxA(c, 2, 2);
+  if (corner[0] !== 0xe6 || corner[1] !== 0xee) throw new Error('background wrong: ' + corner.join(','));
+  const mid = pxA(c, 200, 150);
+  if (mid[0] === 0xe6 && mid[1] === 0xee) throw new Error('no text in the middle');
+  return '400x300, text drawn, background exact';
+});
+
+await test('colour blindness sheet shows four different views', async () => {
+  const img = await imgOnce();
+  const sheet = E.colourBlindSheet(img);
+  if (sheet.width !== 1200) throw new Error('width ' + sheet.width);
+  const a = pxA(sheet, 100, 100), b = pxA(sheet, 700, 100);
+  if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) throw new Error('simulation looks the same as the original');
+  const cb = E.colourBlindView(img, 'deuteranopia');
+  const base = E.canvas(img.naturalWidth, img.naturalHeight, '#ffffff');
+  base.getContext('2d').drawImage(img, 0, 0);
+  const o = pxA(base, 600, 400), s = pxA(cb, 600, 400);
+  if (o[1] === s[1] && o[0] === s[0]) throw new Error('deuteranopia changed nothing');
+  return 'four panels, colours shifted';
+});
+
+await test('crop to square and passport shapes', async () => {
+  const img = await imgOnce();
+  const sq = E.cropToRatio(img, { ratio: '1:1' });
+  if (sq.width !== 1200 || sq.height !== 1200) throw new Error('square ' + sq.width + 'x' + sq.height);
+  const wide = E.cropToRatio(img, { ratio: '16:9', focus: 'top' });
+  if (Math.abs(wide.width / wide.height - 16 / 9) > 0.02) throw new Error('16:9 off: ' + wide.width + 'x' + wide.height);
+  return 'square 1200x1200, wide ' + wide.width + 'x' + wide.height;
+});
+
+await test('layouts: sheet, split, circle', async () => {
+  const a = await imgOnce();
+  const b = await E.loadImage(await canvasToFile(E.canvas(800, 800, '#f5b942'), 'b.jpg'));
+  const sheet = await E.layoutImages([a, b], { mode: 'contact', cols: 2, cell: 200 });
+  if (sheet.length !== 1) throw new Error('sheet count ' + sheet.length);
+  if (sheet[0].canvas.width < 300) throw new Error('sheet too narrow');
+  const parts = await E.layoutImages([a], { mode: 'split', grid: '2x2' });
+  if (parts.length !== 4) throw new Error('parts ' + parts.length);
+  if (parts[0].canvas.width !== 600 || parts[0].canvas.height !== 800) throw new Error('part size ' + parts[0].canvas.width + 'x' + parts[0].canvas.height);
+  const circle = await E.layoutImages([b], { mode: 'circle' });
+  const corner = pxA(circle[0].canvas, 2, 2);
+  if (corner[3] !== 0) throw new Error('circle corner is not see-through: alpha ' + corner[3]);
+  const centre = pxA(circle[0].canvas, 400, 400);
+  if (centre[3] !== 255) throw new Error('circle centre is empty');
+  return 'sheet, 4 split parts, circle with clear corners';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';
