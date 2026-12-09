@@ -2267,6 +2267,68 @@ await test('the frequency picture draws the tone where it belongs', async () => 
   return '1 kHz at row ' + brightest + ' (expected ' + expected + '), 6 kHz higher at row ' + higher;
 });
 
+await test('a shadow comes out as CSS and the picture shows it under the card', async () => {
+  const o = { x: 0, y: 20, blur: 24, spread: 0, color: '#000000', alpha: 60 };
+  const { css } = E.cssShadow(o);
+  if (!/box-shadow: 0px 20px 24px 0px rgba\(0, 0, 0, 0\.60\)/.test(css)) throw new Error('the CSS read ' + css);
+  const c = E.shadowPreview(o, { width: 400, height: 240 });
+  const ctx = c.getContext('2d');
+  const bg = ctx.getImageData(10, 10, 1, 1).data;
+  const inside = ctx.getImageData(200, 120, 1, 1).data;
+  const below = ctx.getImageData(200, 205, 1, 1).data;
+  if (inside[0] < 250) throw new Error('the card was not white, red was ' + inside[0]);
+  if (!(below[0] < bg[0] - 10)) throw new Error('no shadow under the card: ' + below[0] + ' against a background of ' + bg[0]);
+  return 'shadow ' + below[0] + ' against a background of ' + bg[0];
+});
+
+await test('the type scale keeps an even step', async () => {
+  const rows = E.typeScale({ base: 16, ratio: 1.25, steps: 5 });
+  const s0 = rows.find((r) => r.step === 0), s4 = rows.find((r) => r.step === 4);
+  if (s0.px !== 16) throw new Error('the body step came out at ' + s0.px);
+  if (Math.abs(s4.px - 39.06) > 0.02) throw new Error('step 4 came out at ' + s4.px);
+  const css = E.typeScaleCss(rows);
+  if (!css.includes('--text-0: 1rem')) throw new Error('the CSS did not carry the body step in rem');
+  return 'step 0 is ' + s0.px + 'px, step 4 is ' + s4.px + 'px';
+});
+
+await test('two colours give the contrast numbers people check', async () => {
+  const bw = E.contrastRatio('#000000', '#ffffff');
+  if (bw.ratio !== 21) throw new Error('black on white came out at ' + bw.ratio);
+  if (!bw.aa || !bw.aaa) throw new Error('black on white failed the check');
+  const grey = E.contrastRatio('#777777', '#ffffff');
+  if (grey.aa) throw new Error('mid grey passed AA on white at ' + grey.ratio + ', it should not');
+  const ramp = E.colourRamp('#087f70', 9);
+  if (ramp.length !== 9) throw new Error('the ramp has ' + ramp.length + ' steps');
+  if (!(E.luminance(ramp[0].hex) > E.luminance(ramp[8].hex))) throw new Error('the ramp did not run light to dark');
+  return 'black on white ' + bw.ratio + ', mid grey ' + grey.ratio + ', ramp ' + ramp[0].hex + ' to ' + ramp[8].hex;
+});
+
+await test('an SVG comes back smaller with its viewBox kept', async () => {
+  const src = '<?xml version="1.0"?>\n<!-- made in a hurry -->\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="100" height="100" viewBox="0 0 100 100" inkscape:version="1.1">\n  <metadata>junk</metadata>\n  <path d="M10.123456 10.654321 L 90.111111 90.222222" fill="#ff0000"/>\n</svg>';
+  const r = E.svgTidy(src, { minify: true, stripMeta: true, round: 2, dropSize: true });
+  if (!(r.after < r.before)) throw new Error('the file did not get smaller: ' + r.before + ' to ' + r.after);
+  if (!r.text.includes('viewBox="0 0 100 100"')) throw new Error('the viewBox was lost');
+  if (r.text.includes('<!--') || r.text.includes('metadata') || r.text.includes('inkscape')) throw new Error('editor leftovers stayed in');
+  if (!r.text.includes('10.12')) throw new Error('the numbers were not rounded: ' + r.text);
+  if (/\swidth="100"/.test(r.text)) throw new Error('the fixed width stayed in');
+  const info = E.svgInspect(src);
+  if (info.elements !== 2) throw new Error('the element count came out at ' + info.elements);
+  if (!info.colours.includes('#ff0000')) throw new Error('the colour was not listed: ' + info.colours.join(','));
+  const messy = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><metadata><rdf:RDF><cc:Work/></rdf:RDF></metadata><g><circle cx="100.123456" cy="100.654321" r="70" fill="#087f70"/><path d="M60.5 100.25 L 95.75 135.5" stroke="#ffffff"/><text x="100" y="180">FormReady</text></g></svg>';
+  const m = E.svgInspect(messy);
+  if (m.elements !== 5) throw new Error('the messy export gave ' + m.elements + ' elements, expected 5');
+  const t = E.svgTidy(messy, { stripMeta: true, minify: true, round: 2 });
+  if (/rdf|cc:/.test(t.text)) throw new Error('undeclared prefixes stayed in the cleaned file');
+  if (!t.text.includes('<text')) throw new Error('the text element was dropped with the junk');
+  if (!(t.after < t.before)) throw new Error('the messy file did not get smaller');
+  const declared = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="40" height="40" viewBox="0 0 40 40" inkscape:version="1.2"><sodipodi:namedview id="nv" pagecolor="#ffffff"/><g inkscape:label="Layer 1"><rect x="4" y="4" width="32" height="32" fill="#087f70"/></g></svg>';
+  const d = E.svgTidy(declared, { stripMeta: true, minify: true, round: 2 });
+  if (/sodipodi|inkscape/.test(d.text)) throw new Error('editor elements stayed behind: ' + d.text);
+  const back = E.svgInspect(d.text);
+  if (back.elements !== 2) throw new Error('the cleaned file read back as ' + back.elements + ' elements, expected 2');
+  return r.before + ' bytes to ' + r.after + ', ' + info.elements + ' elements, messy export ' + m.elements + ' elements, cleaned file reads back';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

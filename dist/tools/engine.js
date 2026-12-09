@@ -5606,3 +5606,389 @@ export function videoInfo(file, { at = 0.2 } = {}) {
     };
   });
 }
+
+/* ---------------- Design: CSS effects, type, colour, SVG ---------------- */
+
+export function cssShadow({ x = 0, y = 14, blur = 32, spread = 0, color = '#0f3d2e', alpha = 18, inset = false } = {}) {
+  const rgb = hexToRgb(color);
+  const a = Math.min(100, Math.max(0, Number(alpha) || 0)) / 100;
+  const rgba = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a.toFixed(2)})`;
+  const css = `box-shadow: ${inset ? 'inset ' : ''}${Math.round(Number(x) || 0)}px ${Math.round(Number(y) || 0)}px ${Math.max(0, Math.round(Number(blur) || 0))}px ${Math.round(Number(spread) || 0)}px ${rgba};`;
+  return { css, rgba };
+}
+
+export function shadowPreview({ x = 0, y = 14, blur = 32, spread = 0, color = '#0f3d2e', alpha = 18, inset = false } = {}, { width = 640, height = 340, radius = 16 } = {}) {
+  const c = canvas(width, height, '#f4f6f4');
+  const ctx = c.getContext('2d');
+  const w = 240, h = 150;
+  const cx = Math.round((width - w) / 2), cy = Math.round((height - h) / 2);
+  const rgb = hexToRgb(color);
+  const a = Math.min(100, Math.max(0, Number(alpha) || 0)) / 100;
+  const bl = Math.max(0, Number(blur) || 0), sp = Number(spread) || 0;
+  if (!inset) {
+    ctx.save();
+    if (bl > 0) ctx.filter = 'blur(' + bl / 2 + 'px)';
+    ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a})`;
+    roundRect(ctx, cx + (Number(x) || 0) - sp, cy + (Number(y) || 0) - sp, w + sp * 2, h + sp * 2, radius + sp);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#ffffff';
+  roundRect(ctx, cx, cy, w, h, radius);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15,61,46,0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  if (inset) {
+    ctx.save();
+    roundRect(ctx, cx, cy, w, h, radius);
+    ctx.clip();
+    if (bl > 0) ctx.filter = 'blur(' + bl / 2 + 'px)';
+    ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a})`;
+    ctx.lineWidth = Math.max(4, sp * 2 || 8);
+    ctx.beginPath();
+    ctx.rect(cx - 30, cy - 30, w + 60, h + 60);
+    ctx.stroke();
+    ctx.restore();
+  }
+  return c;
+}
+
+export function cssGlass({ blur = 14, tint = '#ffffff', alpha = 30, radius = 18, border = 1 } = {}) {
+  const rgb = hexToRgb(tint);
+  const o = Math.min(100, Math.max(0, Number(alpha) || 0)) / 100;
+  const b = Math.max(0, Math.round(Number(blur) || 0));
+  return [
+    'background: rgba(' + rgb.r + ', ' + rgb.g + ', ' + rgb.b + ', ' + o.toFixed(2) + ');',
+    'backdrop-filter: blur(' + b + 'px);',
+    '-webkit-backdrop-filter: blur(' + b + 'px);',
+    'border: ' + Math.max(0, Math.round(Number(border) || 0)) + 'px solid rgba(255, 255, 255, 0.4);',
+    'border-radius: ' + Math.max(0, Math.round(Number(radius) || 0)) + 'px;',
+  ].join('\n');
+}
+
+export function glassPreview({ blur = 14, tint = '#ffffff', alpha = 30, radius = 18, border = 1 } = {}, { width = 640, height = 340 } = {}) {
+  const c = canvas(width, height);
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, width, height);
+  g.addColorStop(0, '#0f766e');
+  g.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, width, height);
+  const blobs = [[0.25, 0.3, 0.26, '#22d3ee'], [0.72, 0.66, 0.3, '#a78bfa'], [0.56, 0.18, 0.2, '#fb7185']];
+  for (const [bx, by, br, col] of blobs) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(bx * width, by * height, br * width, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const pw = Math.round(width * 0.62), ph = Math.round(height * 0.56);
+  const px = Math.round((width - pw) / 2), py = Math.round((height - ph) / 2);
+  const back = document.createElement('canvas');
+  back.width = width;
+  back.height = height;
+  back.getContext('2d').drawImage(c, 0, 0);
+  ctx.save();
+  roundRect(ctx, px, py, pw, ph, radius);
+  ctx.clip();
+  ctx.filter = 'blur(' + Math.max(0, Number(blur) || 0) + 'px)';
+  ctx.drawImage(back, 0, 0);
+  ctx.filter = 'none';
+  const rgb = hexToRgb(tint);
+  const o = Math.min(100, Math.max(0, Number(alpha) || 0)) / 100;
+  ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${o})`;
+  ctx.fillRect(px, py, pw, ph);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = Math.max(0, Number(border) || 0);
+  roundRect(ctx, px, py, pw, ph, radius);
+  ctx.stroke();
+  return c;
+}
+
+export const TYPE_RATIOS = [
+  { v: 1.125, label: '1.125 (minor second)' },
+  { v: 1.2, label: '1.2 (minor third)' },
+  { v: 1.25, label: '1.25 (major third)' },
+  { v: 1.333, label: '1.333 (perfect fourth)' },
+  { v: 1.414, label: '1.414 (augmented fourth)' },
+  { v: 1.5, label: '1.5 (perfect fifth)' },
+  { v: 1.618, label: '1.618 (golden ratio)' },
+];
+
+export const FONT_STACKS = [
+  { v: 'system', label: 'System sans', css: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+  { v: 'georgia', label: 'Georgia serif', css: "Georgia, 'Times New Roman', serif" },
+  { v: 'helvetica', label: 'Helvetica / Arial', css: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
+  { v: 'verdana', label: 'Verdana', css: "Verdana, Geneva, sans-serif" },
+  { v: 'trebuchet', label: 'Trebuchet MS', css: "'Trebuchet MS', 'Lucida Grande', sans-serif" },
+  { v: 'times', label: 'Times', css: "'Times New Roman', Times, serif" },
+  { v: 'palatino', label: 'Palatino', css: "'Palatino Linotype', Palatino, 'Book Antiqua', serif" },
+  { v: 'courier', label: 'Courier mono', css: "'Courier New', Courier, monospace" },
+];
+
+export function fontStack(key) {
+  const f = FONT_STACKS.find((x) => x.v === key);
+  return f ? f.css : FONT_STACKS[0].css;
+}
+
+export function typeScale({ base = 16, ratio = 1.25, steps = 5, remBase = 16 } = {}) {
+  const b = Number(base) || 16;
+  const r = Number(ratio) || 1.25;
+  const n = Math.max(1, Math.min(9, Math.round(Number(steps) || 5)));
+  const rb = Number(remBase) || 16;
+  const rows = [];
+  for (let i = -1; i <= n; i++) {
+    const px = b * Math.pow(r, i);
+    rows.push({
+      step: i,
+      px: Math.round(px * 100) / 100,
+      pxInt: Math.round(px),
+      rem: Math.round((px / rb) * 1000) / 1000,
+    });
+  }
+  return rows;
+}
+
+export function typeScaleCss(rows) {
+  return ':root {\n' + rows.map((r) => '  --text-' + r.step + ': ' + r.rem + 'rem; /* ' + r.pxInt + 'px */').join('\n') + '\n}\n';
+}
+
+export function typeScalePreview(rows, { width = 720, height = 460, stack = 'system' } = {}) {
+  const c = canvas(width, height, '#ffffff');
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0f3d2e';
+  ctx.textBaseline = 'alphabetic';
+  let y = 54;
+  for (const r of rows) {
+    const size = Math.max(9, Math.min(64, r.px));
+    ctx.font = '600 ' + size + 'px ' + fontStack(stack);
+    ctx.fillStyle = '#0f3d2e';
+    ctx.fillText('Step ' + r.step + ' - ' + r.pxInt + 'px', 28, y);
+    ctx.font = '400 ' + Math.max(11, Math.min(16, size * 0.5)) + 'px ' + fontStack(stack);
+    ctx.fillStyle = '#6b7a75';
+    ctx.fillText(r.rem + 'rem', width - 130, y);
+    y += Math.max(size * 1.25, 26);
+    if (y > height - 30) break;
+  }
+  return c;
+}
+
+export function typePairCss({ heading = 'georgia', body = 'system' } = {}) {
+  return 'h1, h2, h3 {\n  font-family: ' + fontStack(heading) + ';\n}\n\nbody, p, li {\n  font-family: ' + fontStack(body) + ';\n}\n';
+}
+
+export function typePairPreview({ heading = 'georgia', body = 'system', headingSize = 40, bodySize = 17 } = {}, { width = 900, height = 300 } = {}) {
+  const c = canvas(width, height, '#ffffff');
+  const ctx = c.getContext('2d');
+  const hs = Math.max(18, Math.min(72, Number(headingSize) || 40));
+  const bs = Math.max(11, Math.min(28, Number(bodySize) || 17));
+  ctx.fillStyle = '#0f3d2e';
+  ctx.font = '700 ' + hs + 'px ' + fontStack(heading);
+  ctx.fillText('Heading in ' + (FONT_STACKS.find((f) => f.v === heading) || FONT_STACKS[0]).label, 40, 70 + hs * 0.6);
+  ctx.font = '400 ' + bs + 'px ' + fontStack(body);
+  ctx.fillStyle = '#3c4a46';
+  const lines = wrapText(ctx, 'Body text in ' + (FONT_STACKS.find((f) => f.v === body) || FONT_STACKS[0]).label + '. A pair like this is easy to read: the heading carries the shape, the body stays quiet and lets the words do the work.', width - 80);
+  let y = 70 + hs * 0.6 + bs * 2.6;
+  for (const line of lines) {
+    if (y > height - 20) break;
+    ctx.fillText(line, 40, y);
+    y += bs * 1.6;
+  }
+  return c;
+}
+
+export function mixHex(a, b, t) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  const k = Math.max(0, Math.min(1, Number(t) || 0));
+  const m = (x, y) => Math.round(x + (y - x) * k);
+  return '#' + [m(A.r, B.r), m(A.g, B.g), m(A.b, B.b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+export function colourRamp(hex, count = 9) {
+  const n = Math.max(3, Math.min(11, Math.round(Number(count) || 9)));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const col = t < 0.5 ? mixHex(hex, '#ffffff', (0.5 - t) * 1.5) : mixHex(hex, '#000000', (t - 0.5) * 1.5);
+    out.push({ at: Math.round(t * 100), hex: col });
+  }
+  return out;
+}
+
+export function rampPreview(steps, { width = 900, height = 220 } = {}) {
+  const c = canvas(width, height, '#ffffff');
+  const ctx = c.getContext('2d');
+  const n = steps.length;
+  const cell = width / n;
+  steps.forEach((s, i) => {
+    ctx.fillStyle = s.hex;
+    ctx.fillRect(Math.round(i * cell), 0, Math.ceil(cell), height - 34);
+    ctx.fillStyle = '#0f3d2e';
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillText(s.hex, Math.round(i * cell) + 10, height - 12);
+  });
+  return c;
+}
+
+export function luminance(hex) {
+  const { r, g, b } = hexToRgb(hex);
+  const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+export function contrastRatio(a, b) {
+  const l1 = luminance(a), l2 = luminance(b);
+  const hi = Math.max(l1, l2), lo = Math.min(l1, l2);
+  const ratio = (hi + 0.05) / (lo + 0.05);
+  return {
+    ratio: Math.round(ratio * 100) / 100,
+    aa: ratio >= 4.5,
+    aaa: ratio >= 7,
+    aaLarge: ratio >= 3,
+    aaaLarge: ratio >= 4.5,
+  };
+}
+
+function hslToHex(h, s, l) {
+  const S = s / 100, L = l / 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = S * Math.min(L, 1 - L);
+  const f = (n) => L - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return '#' + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+}
+
+export function colourHarmony(hex, kind = 'complementary') {
+  const { h, s, l } = rgbToHsl(hexToRgb(hex));
+  const at = (dh) => hslToHex((h + dh + 360) % 360, s, l);
+  if (kind === 'analogous') return [at(-30), at(0), at(30)];
+  if (kind === 'triadic') return [at(0), at(120), at(240)];
+  if (kind === 'split') return [at(0), at(150), at(210)];
+  if (kind === 'tetradic') return [at(0), at(90), at(180), at(270)];
+  return [at(0), at(180)];
+}
+
+export function swatchStrip(hexes, { width = 900, height = 220 } = {}) {
+  const c = canvas(width, height, '#ffffff');
+  const ctx = c.getContext('2d');
+  const n = hexes.length;
+  const cell = width / n;
+  hexes.forEach((hx, i) => {
+    ctx.fillStyle = hx;
+    ctx.fillRect(Math.round(i * cell), 0, Math.ceil(cell), height - 34);
+    ctx.fillStyle = '#0f3d2e';
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillText(hx, Math.round(i * cell) + 10, height - 12);
+  });
+  return c;
+}
+
+export function svgFixPrefixes(text) {
+  let s = String(text || '');
+  const declared = new Set(['xml', 'xmlns', 'xlink', 'xml:space']);
+  for (const m of s.matchAll(/xmlns:([A-Za-z][\w.-]*)=/g)) declared.add(m[1]);
+  const used = new Set();
+  for (const m of s.matchAll(/<\/?([A-Za-z][\w.-]*):[A-Za-z][\w.-]*/g)) used.add(m[1]);
+  for (const m of s.matchAll(/\s([A-Za-z][\w.-]*):[A-Za-z][\w.-]*="/g)) used.add(m[1]);
+  const bad = [...used].filter((p) => !declared.has(p));
+  for (const p of bad) {
+    const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    s = s.replace(new RegExp('<' + esc + ':[\\w.-]+[^>]*/>', 'g'), '');
+    s = s.replace(new RegExp('<' + esc + ':[\\w.-]+[\\s\\S]*?</' + esc + ':[\\w.-]+>', 'g'), '');
+    s = s.replace(new RegExp('\\s' + esc + ':[\\w.-]+="[^"]*"', 'g'), '');
+  }
+  return { text: s, removed: bad };
+}
+
+function parseSvgDoc(src) {
+  const first = new DOMParser().parseFromString(src, 'image/svg+xml');
+  if (!first.querySelector('parsererror')) return first;
+  const second = new DOMParser().parseFromString(svgFixPrefixes(src).text, 'image/svg+xml');
+  if (!second.querySelector('parsererror')) return second;
+  const bad = second.querySelector('parsererror');
+  throw new Error('This SVG could not be read: ' + (bad.textContent || '').trim().split('\n')[0]);
+}
+
+export function svgInspect(text) {
+  const src = String(text || '');
+  if (!/<svg[\s>]/i.test(src)) throw new Error('That does not look like an SVG. It needs an <svg> tag.');
+  const doc = parseSvgDoc(src);
+  const svg = doc.documentElement;
+  const all = svg.querySelectorAll('*');
+  const tags = {};
+  const colours = {};
+  for (const el of all) {
+    const tag = el.tagName;
+    tags[tag] = (tags[tag] || 0) + 1;
+    for (const attr of ['fill', 'stroke', 'stop-color', 'flood-color', 'color']) {
+      const v = (el.getAttribute(attr) || '').trim().toLowerCase();
+      if (v && v !== 'none' && v !== 'currentcolor' && /^(#|rgb)/.test(v)) colours[v] = (colours[v] || 0) + 1;
+    }
+  }
+  const vb = (svg.getAttribute('viewBox') || '').trim();
+  return {
+    width: (svg.getAttribute('width') || '').trim(),
+    height: (svg.getAttribute('height') || '').trim(),
+    viewBox: vb,
+    elements: all.length,
+    tags,
+    colours: Object.keys(colours),
+    textCount: (tags.text || 0) + (tags.tspan || 0),
+    bytes: new TextEncoder().encode(src).length,
+  };
+}
+
+export function svgTidy(text, { minify = true, stripMeta = true, round = 2, dropSize = false } = {}) {
+  let s = String(text || '');
+  if (!/<svg[\s>]/i.test(s)) throw new Error('That does not look like an SVG. It needs an <svg> tag.');
+  const before = new TextEncoder().encode(s).length;
+  s = s.replace(/<\?xml[\s\S]*?\?>/gi, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!DOCTYPE[^>]*>/gi, '');
+  if (stripMeta) {
+    s = svgFixPrefixes(s).text;
+    s = s.replace(/<metadata[\s\S]*?<\/metadata>/gi, '');
+    for (const p of ['inkscape', 'sodipodi', 'sketch', 'adobe', 'illustrator', 'figma', 'dc', 'cc', 'rdf']) {
+      s = s.replace(new RegExp('<' + p + ':[\\w.-]+[^>]*/>', 'g'), '');
+      s = s.replace(new RegExp('<' + p + ':[\\w.-]+[\\s\\S]*?</' + p + ':[\\w.-]+>', 'g'), '');
+      s = s.replace(new RegExp('\\s' + p + ':[\\w.-]+="[^"]*"', 'g'), '');
+    }
+    s = s.replace(/\s(?:inkscape|sodipodi|sketch|adobe|illustrator|figma|serif):[a-zA-Z-]+="[^"]*"/g, '');
+    s = s.replace(/\sxmlns:(?:inkscape|sodipodi|sketch|adobe|illustrator|figma|dc|cc|rdf|serif)="[^"]*"/g, '');
+    s = s.replace(/\sdata-name="[^"]*"/g, '');
+  }
+  const digits = Math.max(0, Math.min(4, Math.round(Number(round))));
+  if (digits < 4) {
+    const factor = Math.pow(10, digits);
+    s = s.replace(/="([^"]*)"/g, (m, val) => {
+      if (!/\d\.\d/.test(val)) return m;
+      return '="' + val.replace(/-?\d+\.\d+/g, (num) => String(Math.round(parseFloat(num) * factor) / factor)) + '"';
+    });
+  }
+  if (dropSize) s = s.replace(/<svg([^>]*?)\swidth="[^"]*"/i, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/i, '<svg$1');
+  if (minify) {
+    s = s.replace(/>\s+</g, '><').replace(/\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  }
+  const after = new TextEncoder().encode(s).length;
+  return { text: s, before, after };
+}
+
+export async function svgToPng(text, { width = 800, bg = '' } = {}) {
+  let src = svgFixPrefixes(String(text || '')).text;
+  const info = svgInspect(src);
+  if (!/<svg[^>]*\sxmlns=/i.test(src)) src = src.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  let w = Number(info.width) || 0;
+  let h = Number(info.height) || 0;
+  if ((!w || !h) && info.viewBox) {
+    const p = info.viewBox.split(/[\s,]+/).map(Number);
+    if (p.length === 4 && isFinite(p[2]) && isFinite(p[3])) { w = w || p[2]; h = h || p[3]; }
+  }
+  w = w || 600;
+  h = h || 400;
+  const target = Math.max(16, Math.min(4000, Math.round(Number(width) || 800)));
+  const scale = target / w;
+  const img = await loadImage(new Blob([src], { type: 'image/svg+xml' }));
+  const c = canvas(Math.round(w * scale), Math.round(h * scale), bg || null);
+  const ctx = c.getContext('2d');
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height); }
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}

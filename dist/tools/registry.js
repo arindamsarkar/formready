@@ -1989,19 +1989,78 @@ export const tools = [
   /* ---------------- DESIGN (B4) ---------------- */
   {
     slug: 'color-info', cat: 'design', name: 'Colour values', nameBn: 'রঙের মান', nameHi: 'रंग के मान',
-    desc: 'Pick a colour and get HEX, RGB and HSL, plus a swatch image.',
-    descBn: 'রঙ বাছুন, HEX, RGB, HSL আর স্ব্যাচ পান।',
-    descHi: 'रंग चुनें, HEX, RGB, HSL और स्वैच पाएँ।',
+    desc: 'Pick a colour and get HEX, RGB and HSL, a light-to-dark set of the same colour, how two colours read against each other, or a matching palette.',
+    descBn: 'রঙ বাছুন, HEX, RGB, HSL পান, সেই রঙের হালকা থেকে গাঢ় ধারা, দুই রঙের পড়ার মাপ, বা মিলিয়ে যাওয়া রঙের সেট।',
+    descHi: 'रंग चुनें और HEX, RGB, HSL पाएँ, उसी रंग का हल्के से गहरा क्रम, दो रंगों की पठनीयता, या मिलता-जुलता पैलेट।',
     accept: '', multiple: false, noFiles: true,
-    fields: [{ name: 'color', label: 'Colour', type: 'color', value: '#087f70' }],
+    fields: [
+      { name: 'mode', label: 'What you need', type: 'select', wide: true, value: 'values', options: [
+        { v: 'values', label: 'The values of one colour' },
+        { v: 'ramp', label: 'The same colour, light to dark' },
+        { v: 'contrast', label: 'How two colours read together' },
+        { v: 'harmony', label: 'Colours that go with it' },
+      ] },
+      { name: 'color', label: 'Colour', type: 'color', value: '#087f70' },
+      { name: 'color2', label: 'Second colour (the background)', type: 'color', value: '#ffffff', showFor: ['contrast'] },
+      { name: 'count', label: 'How many steps', type: 'number', value: 9, showFor: ['ramp'] },
+      { name: 'kind', label: 'Kind of match', type: 'select', value: 'complementary', showFor: ['harmony'], options: [
+        { v: 'complementary', label: 'Opposite' },
+        { v: 'analogous', label: 'Neighbours' },
+        { v: 'triadic', label: 'Three evenly spaced' },
+        { v: 'split', label: 'Opposite, split in two' },
+        { v: 'tetradic', label: 'Four evenly spaced' },
+      ] },
+    ],
     async run({ opts }) {
+      const enc = (t, type) => E.toBlob(new TextEncoder().encode(t), type);
+      const mode = opts.mode || 'values';
+      if (mode === 'ramp') {
+        const steps = E.colourRamp(opts.color || '#087f70', +opts.count || 9);
+        const css = ':root {\n' + steps.map((s, i) => '  --shade-' + i + ': ' + s.hex + ';').join('\n') + '\n}\n';
+        const png = await E.canvasToBlob(E.rampPreview(steps), 'image/png');
+        return [
+          out('shades.css', enc(css, 'text/css'), steps.length + ' steps'),
+          out('shades.txt', enc(steps.map((s) => s.hex).join('\n') + '\n', 'text/plain'), 'light to dark'),
+          out('shades.png', png, steps.length + ' steps drawn out'),
+        ];
+      }
+      if (mode === 'contrast') {
+        const a = opts.color || '#087f70';
+        const b = opts.color2 || '#ffffff';
+        const r = E.contrastRatio(a, b);
+        const verdict = (ok) => (ok ? 'passes' : 'fails');
+        const lines = [
+          'Text colour: ' + a,
+          'Background: ' + b,
+          'Contrast: ' + r.ratio + ' to 1',
+          'Small text (AA, 4.5): ' + verdict(r.aa),
+          'Small text (AAA, 7): ' + verdict(r.aaa),
+          'Large text (AA, 3): ' + verdict(r.aaLarge),
+          'Large text (AAA, 4.5): ' + verdict(r.aaaLarge),
+        ];
+        const png = await E.canvasToBlob(E.swatchStrip([a, b], { width: 600, height: 220 }), 'image/png');
+        return [
+          out('contrast.txt', enc(lines.join('\n') + '\n', 'text/plain'), r.ratio + ' to 1'),
+          out('contrast-swatch.png', png, 'the two colours side by side'),
+        ];
+      }
+      if (mode === 'harmony') {
+        const hexes = E.colourHarmony(opts.color || '#087f70', opts.kind || 'complementary');
+        const css = ':root {\n' + hexes.map((hx, i) => '  --tone-' + (i + 1) + ': ' + hx + ';').join('\n') + '\n}\n';
+        const png = await E.canvasToBlob(E.swatchStrip(hexes), 'image/png');
+        return [
+          out('palette.css', enc(css, 'text/css'), hexes.join(' ')),
+          out('palette.txt', enc(hexes.join('\n') + '\n', 'text/plain'), hexes.length + ' colours'),
+          out('palette-swatch.png', png, hexes.length + ' colours drawn out'),
+        ];
+      }
       const c = E.colorReport(opts.color || '#087f70');
       const text = c.hex + '\nRGB: ' + c.rgb.r + ', ' + c.rgb.g + ', ' + c.rgb.b + '\nHSL: ' + c.hsl.h + 'deg, ' + c.hsl.s + '%, ' + c.hsl.l + '%\n';
       const sw = E.canvas(600, 300, c.hex);
       const png = await E.canvasToBlob(sw, 'image/png');
       return [
         out('colour.png', png, c.hex),
-        out('colour.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), 'HEX, RGB and HSL'),
+        out('colour.txt', enc(text, 'text/plain'), 'HEX, RGB and HSL'),
       ];
     },
   },
@@ -3072,6 +3131,146 @@ export const tools = [
       ];
     },
   },
+  {
+    slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
+    desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
+    descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',
+    descHi: 'नरम बॉक्स शैडो या काँच जैसे धुँधले पैनल का CSS पाएँ, साथ में दिखने का चित्र।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to make', type: 'select', wide: true, value: 'shadow', options: [
+        { v: 'shadow', label: 'A box shadow' },
+        { v: 'glass', label: 'A frosted glass panel' },
+      ] },
+      { name: 'sx', label: 'Shift right (px)', type: 'number', value: 0, showFor: ['shadow'] },
+      { name: 'sy', label: 'Shift down (px)', type: 'number', value: 14, showFor: ['shadow'] },
+      { name: 'sblur', label: 'Softness (px)', type: 'number', value: 32, showFor: ['shadow'] },
+      { name: 'sspread', label: 'Spread (px)', type: 'number', value: 0, showFor: ['shadow'] },
+      { name: 'scolor', label: 'Shadow colour', type: 'color', value: '#0f3d2e', showFor: ['shadow'] },
+      { name: 'salpha', label: 'How strong (0 to 100)', type: 'number', value: 18, showFor: ['shadow'] },
+      { name: 'sinset', label: 'Push the shadow inside the box', type: 'check', showFor: ['shadow'] },
+      { name: 'gblur', label: 'Frost amount (px)', type: 'number', value: 14, showFor: ['glass'] },
+      { name: 'gtint', label: 'Tint colour', type: 'color', value: '#ffffff', showFor: ['glass'] },
+      { name: 'galpha', label: 'Tint strength (0 to 100)', type: 'number', value: 30, showFor: ['glass'] },
+      { name: 'gradius', label: 'Corner roundness (px)', type: 'number', value: 18, showFor: ['glass'] },
+      { name: 'gborder', label: 'Edge line (px)', type: 'number', value: 1, showFor: ['glass'] },
+    ],
+    warn: 'The preview is drawn the same way the CSS asks for, so it shows what the browser will do. Paste the CSS into your own page to be sure of the final look.',
+    async run({ opts }) {
+      const enc = (t) => E.toBlob(new TextEncoder().encode(t + '\n'), 'text/css');
+      if ((opts.mode || 'shadow') === 'glass') {
+        const o = { blur: +opts.gblur, tint: opts.gtint || '#ffffff', alpha: +opts.galpha, radius: +opts.gradius, border: +opts.gborder };
+        const css = E.cssGlass(o);
+        const png = await E.canvasToBlob(E.glassPreview(o), 'image/png');
+        return [
+          out('glass.css', enc(css), 'frosted panel CSS'),
+          out('glass-preview.png', png, 'the panel over a colourful picture'),
+        ];
+      }
+      const o = { x: +opts.sx || 0, y: +opts.sy || 0, blur: +opts.sblur || 0, spread: +opts.sspread || 0, color: opts.scolor || '#0f3d2e', alpha: +opts.salpha, inset: !!opts.sinset };
+      const { css } = E.cssShadow(o);
+      const png = await E.canvasToBlob(E.shadowPreview(o), 'image/png');
+      return [
+        out('shadow.css', enc(css), css),
+        out('shadow-preview.png', png, 'the shadow under a white card'),
+      ];
+    },
+  },
+  {
+    slug: 'typography', cat: 'design', name: 'Type scale and font pairing', nameBn: 'লেখার মাপ আর ফন্টের জোড়', nameHi: 'टाइप स्केल और फ़ॉन्ट जोड़ी',
+    desc: 'Work out a steady set of text sizes from one base size, or try a heading font against a body font and keep the CSS.',
+    descBn: 'একটা বেস মাপ থেকে টেক্সটের ধাপেধাপে মাপ বের করুন, বা হেডিং আর বডি ফন্টের জোড় দেখে CSS রাখুন।',
+    descHi: 'एक बेस साइज़ से टेक्स्ट के क्रमिक साइज़ निकालें, या हेडिंग और बॉडी फ़ॉन्ट की जोड़ी देखकर CSS रखें।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'mode', label: 'What to work out', type: 'select', wide: true, value: 'scale', options: [
+        { v: 'scale', label: 'A set of text sizes' },
+        { v: 'pair', label: 'A heading font with a body font' },
+      ] },
+      { name: 'base', label: 'Body text size (px)', type: 'number', value: 16, showFor: ['scale'] },
+      { name: 'ratio', label: 'How far each step grows', type: 'select', value: '1.25', showFor: ['scale'], options: E.TYPE_RATIOS.map((r) => ({ v: String(r.v), label: r.label })) },
+      { name: 'steps', label: 'How many steps above the body', type: 'number', value: 5, showFor: ['scale'] },
+      { name: 'heading', label: 'Heading font', type: 'select', value: 'georgia', showFor: ['pair'], options: E.FONT_STACKS.map((f) => ({ v: f.v, label: f.label })) },
+      { name: 'body', label: 'Body font', type: 'select', value: 'system', showFor: ['pair'], options: E.FONT_STACKS.map((f) => ({ v: f.v, label: f.label })) },
+    ],
+    async run({ opts }) {
+      const enc = (t, type) => E.toBlob(new TextEncoder().encode(t + '\n'), type);
+      if ((opts.mode || 'scale') === 'pair') {
+        const css = E.typePairCss({ heading: opts.heading, body: opts.body });
+        const png = await E.canvasToBlob(E.typePairPreview({ heading: opts.heading, body: opts.body }), 'image/png');
+        return [
+          out('fonts.css', enc(css, 'text/css'), 'heading and body font CSS'),
+          out('font-pair.png', png, 'the two fonts side by side'),
+        ];
+      }
+      const rows = E.typeScale({ base: +opts.base, ratio: +opts.ratio, steps: +opts.steps });
+      const css = E.typeScaleCss(rows);
+      const table = rows.map((r) => 'step ' + r.step + ': ' + r.pxInt + 'px (' + r.rem + 'rem)').join('\n');
+      const png = await E.canvasToBlob(E.typeScalePreview(rows), 'image/png');
+      return [
+        out('type-scale.css', enc(css, 'text/css'), rows.length + ' steps'),
+        out('type-scale.txt', enc(table, 'text/plain'), 'each step in px and rem'),
+        out('type-scale.png', png, 'every step drawn at its own size'),
+      ];
+    },
+  },
+  {
+    slug: 'svg-toolkit', cat: 'design', name: 'SVG tidy and convert', nameBn: 'SVG সাজান আর বদলান', nameHi: 'SVG सुधारें और बदलें',
+    desc: 'Clean up an SVG so it is smaller, read what is inside one, or turn it into a PNG at the width you pick.',
+    descBn: 'SVG ছোট করে সাজান, ভেতরে কী আছে দেখুন, বা নিজের মাপে PNG বানান।',
+    descHi: 'SVG को छोटा और साफ़ करें, अंदर की जानकारी देखें, या अपनी चौड़ाई में PNG बनाएँ।',
+    accept: '.svg,image/svg+xml,text/plain', multiple: false, textInput: 'Your SVG (or pick a file)',
+    textPlaceholder: '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', wide: true, value: 'tidy', options: [
+        { v: 'tidy', label: 'Clean it up and make it smaller' },
+        { v: 'inspect', label: 'What is inside it' },
+        { v: 'png', label: 'Turn it into a PNG' },
+      ] },
+      { name: 'round', label: 'Round numbers to this many decimals', type: 'number', value: 2, showFor: ['tidy'] },
+      { name: 'minify', label: 'Squeeze the spacing', type: 'check', value: true, showFor: ['tidy'] },
+      { name: 'strip', label: 'Remove editor leftovers (metadata, editor tags)', type: 'check', value: true, showFor: ['tidy'] },
+      { name: 'dropSize', label: 'Remove fixed width and height (keeps the viewBox)', type: 'check', showFor: ['tidy'] },
+      { name: 'pngWidth', label: 'PNG width (px)', type: 'number', value: 800, showFor: ['png'] },
+      { name: 'pngBg', label: 'Background (leave empty for see-through)', type: 'color', value: '#ffffff', showFor: ['png'] },
+    ],
+    async run({ files, opts }) {
+      const text = files && files.length ? await files[0].text() : (opts.text || '');
+      if (!text.trim()) throw new Error('Paste an SVG or pick a .svg file first.');
+      const name = files && files.length ? E.baseName(files[0].name) : 'drawing';
+      const mode = opts.mode || 'tidy';
+      const enc = (t, type) => E.toBlob(new TextEncoder().encode(t), type);
+      if (mode === 'inspect') {
+        const info = E.svgInspect(text);
+        const tags = Object.keys(info.tags).sort((a, b) => info.tags[b] - info.tags[a]).map((t) => t + ' x' + info.tags[t]).join(', ');
+        const lines = [
+          'Size: ' + (info.width || 'not set') + ' by ' + (info.height || 'not set'),
+          'viewBox: ' + (info.viewBox || 'not set'),
+          'Elements: ' + info.elements,
+          'Most used: ' + tags,
+          'Text elements: ' + info.textCount,
+          'Colours used: ' + (info.colours.length ? info.colours.join(', ') : 'none written in'),
+          'File size: ' + E.fmtKB(info.bytes),
+        ];
+        return [out(name + '-svg-details.txt', enc(lines.join('\n') + '\n', 'text/plain'), info.elements + ' elements · ' + E.fmtKB(info.bytes))];
+      }
+      if (mode === 'png') {
+        const bg = String(opts.pngBg || '').trim();
+        const c = await E.svgToPng(text, { width: +opts.pngWidth || 800, bg: bg && bg !== 'none' ? bg : '' });
+        const png = await E.canvasToBlob(c, 'image/png');
+        return [out(name + '.png', png, c.width + '×' + c.height + ' · ' + E.fmtKB(png.size))];
+      }
+      const r = E.svgTidy(text, { minify: opts.minify !== false, stripMeta: opts.strip !== false, round: +opts.round, dropSize: !!opts.dropSize });
+      const saved = r.before - r.after;
+      const pct = r.before ? Math.round((saved / r.before) * 100) : 0;
+      const note = E.fmtKB(r.before) + ' to ' + E.fmtKB(r.after) + ' (' + pct + '% smaller)';
+      return [
+        out(name + '-clean.svg', enc(r.text, 'image/svg+xml'), note),
+        out(name + '-size.txt', enc('Before: ' + r.before + ' bytes\nAfter: ' + r.after + ' bytes\nSaved: ' + saved + ' bytes (' + pct + '%)\n', 'text/plain'), note),
+      ];
+    },
+  },
+
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;
