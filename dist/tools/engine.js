@@ -1166,6 +1166,265 @@ function hslToRgb({ h, s, l }) {
   return { r: f(0), g: f(8), b: f(4) };
 }
 
+/* ---------- B4: image studio ---------- */
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function wrapText(ctx, text, maxWidth) {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+export function addTextToImage(img, { text = '', caption = '', position = 'bottom-center', size = null, color = '#ffffff', captionBg = '#000000', captionColor = '#ffffff', shadow = true, font = 'bold' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  let bottom = h;
+  if (caption) {
+    const fs = Math.round(Math.max(14, Math.min(w, h) * 0.055));
+    ctx.font = (font === 'normal' ? '' : 'bold ') + fs + 'px system-ui, -apple-system, Segoe UI, sans-serif';
+    const lines = wrapText(ctx, caption, w * 0.9);
+    const pad = Math.round(fs * 0.6);
+    const boxH = lines.length * fs * 1.25 + pad * 2;
+    ctx.fillStyle = captionBg;
+    ctx.globalAlpha = 0.82;
+    ctx.fillRect(0, h - boxH, w, boxH);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = captionColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    lines.forEach((l, i) => ctx.fillText(l, w / 2, h - boxH + pad + fs * 0.7 + i * fs * 1.25));
+    bottom = h - boxH;
+  }
+  if (text) {
+    const fs = size ? +size : Math.round(Math.min(w, h) * 0.09);
+    ctx.font = 'bold ' + fs + 'px system-ui, -apple-system, Segoe UI, sans-serif';
+    const lines = wrapText(ctx, text, w * 0.9);
+    const lineH = fs * 1.18;
+    const blockH = lines.length * lineH;
+    const margin = Math.round(fs * 0.5);
+    const vertical = position.split('-')[0];
+    let y = vertical === 'top' ? margin + fs * 0.8 : vertical === 'middle' ? (bottom - blockH) / 2 + fs * 0.8 : bottom - margin - blockH + fs * 0.8;
+    ctx.textAlign = position.endsWith('left') ? 'left' : position.endsWith('right') ? 'right' : 'center';
+    ctx.textBaseline = 'alphabetic';
+    const x = position.endsWith('left') ? margin : position.endsWith('right') ? w - margin : w / 2;
+    if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = Math.max(2, fs * 0.12); ctx.shadowOffsetY = Math.max(1, fs * 0.05); }
+    ctx.fillStyle = color;
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
+    ctx.shadowColor = 'transparent';
+  }
+  return c;
+}
+
+export const SCREEN_BACKS = ['teal', 'sunset', 'slate', 'paper', 'night', 'mint'];
+
+export function screenshotStudio(img, { back = 'teal', padding = 8, radius = 14, shadow = true, bar = false } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const pad = Math.round((Math.max(4, Math.min(30, +padding)) / 100) * w);
+  const barH = bar ? Math.round(Math.max(26, w * 0.045)) : 0;
+  const c = canvas(w + pad * 2, h + pad * 2 + barH);
+  const ctx = c.getContext('2d');
+  const grads = {
+    teal: ['#087f70', '#0f3d3a'], sunset: ['#f5b942', '#d1495b'], slate: ['#33415c', '#1b2233'],
+    paper: ['#f7f5ef', '#e3ded2'], night: ['#12161f', '#05070a'], mint: ['#d8f3e6', '#9fd8c4'],
+  };
+  const g = grads[back] || grads.teal;
+  const lg = ctx.createLinearGradient(0, 0, c.width, c.height);
+  lg.addColorStop(0, g[0]); lg.addColorStop(1, g[1]);
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, 0, c.width, c.height);
+  const x = pad, y = pad + barH;
+  if (shadow) { ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = Math.round(w * 0.04); ctx.shadowOffsetY = Math.round(w * 0.015); }
+  roundRect(ctx, x, y, w, h, (Math.min(60, Math.max(0, +radius)) / 100) * Math.min(w, h) * 0.2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  if (shadow) ctx.restore();
+  ctx.save();
+  roundRect(ctx, x, y, w, h, (Math.min(60, Math.max(0, +radius)) / 100) * Math.min(w, h) * 0.2);
+  ctx.clip();
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+  if (bar) {
+    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    roundRect(ctx, x, pad, w, barH, barH * 0.35);
+    ctx.fill();
+    const r = barH * 0.16;
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((col, i) => {
+      ctx.beginPath(); ctx.fillStyle = col;
+      ctx.arc(x + barH * 0.6 + i * barH * 0.55, pad + barH / 2, r, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  return c;
+}
+
+export function memeImage(img, { top = '', bottom = '', size = null, color = '#ffffff', outline = '#000000' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const draw = (text, atBottom) => {
+    if (!text) return;
+    let fs = size ? +size : Math.round(w * 0.1);
+    const font = (s) => 'bold ' + s + 'px Impact, "Arial Black", "Helvetica Neue", sans-serif';
+    ctx.font = font(fs);
+    while (fs > 12 && wrapText(ctx, text.toUpperCase(), w * 0.92).length > (atBottom ? 3 : 2)) { fs -= 2; ctx.font = font(fs); }
+    const lines = wrapText(ctx, text.toUpperCase(), w * 0.92);
+    const lineH = fs * 1.1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(3, fs * 0.11);
+    ctx.strokeStyle = outline;
+    ctx.fillStyle = color;
+    const startY = atBottom ? h - lines.length * lineH - Math.round(h * 0.03) : Math.round(h * 0.03);
+    lines.forEach((l, i) => {
+      const y = startY + i * lineH;
+      ctx.strokeText(l, w / 2, y);
+      ctx.fillText(l, w / 2, y);
+    });
+  };
+  draw(top, false);
+  draw(bottom, true);
+  return c;
+}
+
+export const DEVICES = ['browser', 'laptop', 'phone', 'windows', 'macos'];
+
+function drawCover(ctx, img, x, y, w, h) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale, dh = ih * scale;
+  ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+}
+
+export function deviceMockup(img, { device = 'browser', back = '#eef2f1', padding = 6 } = {}) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const pad = Math.round((Math.max(2, Math.min(20, +padding)) / 100) * Math.max(iw, ih));
+  const drawScreen = (ctx, x, y, w, h, r) => {
+    ctx.save();
+    roundRect(ctx, x, y, w, h, r);
+    ctx.clip();
+    drawCover(ctx, img, x, y, w, h);
+    ctx.restore();
+  };
+
+  if (device === 'phone') {
+    const bodyW = iw + pad * 2;
+    const bodyH = Math.round((bodyW * 19.5) / 9);
+    const cw = bodyW + pad * 2, ch = bodyH + pad * 2;
+    const c = canvas(cw, ch, back);
+    const ctx = c.getContext('2d');
+    const bezel = Math.round(bodyW * 0.035);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = Math.round(bodyW * 0.06); ctx.shadowOffsetY = Math.round(bodyW * 0.02);
+    roundRect(ctx, pad, pad, bodyW, bodyH, bodyW * 0.09);
+    ctx.fillStyle = '#141a20';
+    ctx.fill();
+    ctx.restore();
+    drawScreen(ctx, pad + bezel, pad + bezel, bodyW - bezel * 2, bodyH - bezel * 2, bodyW * 0.07);
+    const nw = Math.round(bodyW * 0.26), nh = Math.round(bodyW * 0.055);
+    ctx.fillStyle = '#141a20';
+    roundRect(ctx, pad + (bodyW - nw) / 2, pad + bezel + Math.round(bodyW * 0.018), nw, nh, nh / 2);
+    ctx.fill();
+    return c;
+  }
+
+  if (device === 'laptop') {
+    const screenW = iw + pad * 2, screenH = ih + pad * 2;
+    const baseH = Math.round(screenW * 0.032);
+    const cw = screenW + pad * 2, ch = screenH + baseH + pad * 2;
+    const c = canvas(cw, ch, back);
+    const ctx = c.getContext('2d');
+    const bezel = Math.round(pad * 0.85);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = Math.round(screenW * 0.02); ctx.shadowOffsetY = Math.round(screenW * 0.008);
+    roundRect(ctx, pad, pad, screenW, screenH, Math.round(screenW * 0.02));
+    ctx.fillStyle = '#20262d';
+    ctx.fill();
+    ctx.restore();
+    drawScreen(ctx, pad + bezel, pad + bezel, iw, ih, Math.round(screenW * 0.008));
+    const baseW = screenW + pad, baseX = pad - pad / 2;
+    ctx.fillStyle = '#2b333d';
+    roundRect(ctx, baseX, pad + screenH, baseW, baseH, Math.round(baseH * 0.45));
+    ctx.fill();
+    const lipW = Math.round(baseW * 0.14), lipH = Math.max(2, Math.round(baseH * 0.18));
+    ctx.fillStyle = '#454f5b';
+    roundRect(ctx, baseX + (baseW - lipW) / 2, pad + screenH + baseH - lipH, lipW, lipH, lipH / 2);
+    ctx.fill();
+    return c;
+  }
+
+  const barH = Math.round(Math.max(26, iw * 0.045));
+  const bezel = Math.max(6, Math.round(pad * 0.6));
+  const bodyW = iw + pad * 2, bodyH = ih + barH + bezel * 2;
+  const cw = bodyW + pad * 2, ch = bodyH + pad * 2;
+  const c = canvas(cw, ch, back);
+  const ctx = c.getContext('2d');
+  const bodyCol = device === 'windows' ? '#f3f3f3' : device === 'macos' ? '#e9e9ec' : '#1f2933';
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = Math.round(iw * 0.03); ctx.shadowOffsetY = Math.round(iw * 0.01);
+  roundRect(ctx, pad, pad, bodyW, bodyH, 12);
+  ctx.fillStyle = bodyCol;
+  ctx.fill();
+  ctx.restore();
+
+  if (device === 'browser') {
+    ctx.fillStyle = '#2b3540';
+    roundRect(ctx, pad, pad, bodyW, barH + 10, 12);
+    ctx.fill();
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((col, i) => {
+      ctx.beginPath(); ctx.fillStyle = col;
+      ctx.arc(pad + 18 + i * 18, pad + barH / 2, 5.5, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.fillStyle = '#46525f';
+    roundRect(ctx, pad + 78, pad + barH * 0.26, Math.max(60, bodyW * 0.34), barH * 0.48, barH * 0.24);
+    ctx.fill();
+  } else if (device === 'macos') {
+    ctx.fillStyle = '#dcdce0';
+    roundRect(ctx, pad, pad, bodyW, barH + 8, 12);
+    ctx.fill();
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((col, i) => {
+      ctx.beginPath(); ctx.fillStyle = col;
+      ctx.arc(pad + 20 + i * 18, pad + barH / 2 + 2, 6, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.fillStyle = '#5b5b63';
+    ctx.font = 'bold ' + Math.round(barH * 0.4) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Document', pad + bodyW / 2, pad + barH / 2 + 2);
+  } else {
+    ctx.fillStyle = '#e4e4e4';
+    roundRect(ctx, pad, pad, bodyW, barH + 8, 12);
+    ctx.fill();
+    ctx.fillStyle = '#333';
+    ctx.font = 'bold ' + Math.round(barH * 0.4) + 'px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Document', pad + 16, pad + barH / 2 + 2);
+    ctx.fillStyle = '#555';
+    ['\u2013', '\u25a1', '\u00d7'].forEach((sym, i) => {
+      ctx.fillText(sym, pad + bodyW - 24 - i * 30, pad + barH / 2 + 2);
+    });
+  }
+  drawScreen(ctx, pad + 1, pad + barH + bezel, bodyW - 2, ih, 6);
+  return c;
+}
+
 /* ---------- synthetic sample files (for "try a sample") ---------- */
 export async function syntheticFile(kind) {
   if (kind === 'pdf') {

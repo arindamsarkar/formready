@@ -682,6 +682,69 @@ await test('sketch, edges and halftone render at full size', async () => {
   return '11 more effects render at 1200x1600';
 });
 
+
+await test('caption band and heading land on the photo', async () => {
+  const img = await imgOnce();
+  const plain = E.canvas(img.naturalWidth, img.naturalHeight, '#ffffff');
+  plain.getContext('2d').drawImage(img, 0, 0);
+  const outC = E.addTextToImage(img, { text: 'Site visit', caption: 'Photo taken by Arindam Sarkar' });
+  if (outC.width !== img.naturalWidth || outC.height !== img.naturalHeight) throw new Error('size changed');
+  const before = pxAt(plain, 600, img.naturalHeight - 30);
+  const after = pxAt(outC, 600, img.naturalHeight - 30);
+  const diff = Math.abs(before[0] - after[0]) + Math.abs(before[1] - after[1]) + Math.abs(before[2] - after[2]);
+  if (diff < 12) throw new Error('caption band did not change the bottom, diff ' + diff);
+  const top = E.addTextToImage(img, { text: 'TOP WORDS', position: 'top-center' });
+  let whiteTop = 0;
+  const td = top.getContext('2d').getImageData(0, 0, top.width, Math.round(top.height * 0.15)).data;
+  for (let i = 0; i < td.length; i += 4) if (td[i] > 245 && td[i + 1] > 245 && td[i + 2] > 245) whiteTop++;
+  if (whiteTop < 200) throw new Error('no white heading pixels at the top: ' + whiteTop);
+  return 'caption band changes the bottom, heading adds ' + whiteTop + ' white pixels at the top';
+});
+
+await test('meme text draws outlined words top and bottom', async () => {
+  const img = await imgOnce();
+  const c = E.memeImage(img, { top: 'when the form says', bottom: 'upload below 20 kb' });
+  if (c.width !== img.naturalWidth) throw new Error('width changed');
+  const scan = (y0, y1) => {
+    const d = c.getContext('2d').getImageData(0, y0, c.width, y1 - y0).data;
+    let white = 0, black = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 245 && d[i + 1] > 245 && d[i + 2] > 245) white++;
+      if (d[i] < 12 && d[i + 1] < 12 && d[i + 2] < 12) black++;
+    }
+    return { white, black };
+  };
+  const t = scan(0, Math.round(c.height * 0.16));
+  const b = scan(Math.round(c.height * 0.84), c.height);
+  if (t.white < 500 || t.black < 500) throw new Error('top text missing: ' + JSON.stringify(t));
+  if (b.white < 500 || b.black < 500) throw new Error('bottom text missing: ' + JSON.stringify(b));
+  return 'white fill and black outline at both ends';
+});
+
+await test('screenshot studio puts the picture on a background', async () => {
+  const img = await imgOnce();
+  const c = E.screenshotStudio(img, { back: 'teal', padding: 8, radius: 14, bar: true });
+  if (c.width <= img.naturalWidth) throw new Error('no padding added');
+  const corner = pxAt(c, 3, 3);
+  if (corner[0] > 240 && corner[1] > 240 && corner[2] > 240) throw new Error('corner is still white');
+  const mid = pxAt(c, Math.round(c.width / 2), Math.round(c.height / 2));
+  if (mid[0] === corner[0] && mid[1] === corner[1]) throw new Error('picture not drawn in the middle');
+  return 'canvas ' + c.width + 'x' + c.height + ', teal corner, photo in the middle';
+});
+
+await test('all five device frames draw', async () => {
+  const img = await imgOnce();
+  const seen = [];
+  for (const device of E.DEVICES) {
+    const c = E.deviceMockup(img, { device });
+    if (c.width <= img.naturalWidth) throw new Error(device + ' added no frame');
+    const mid = pxAt(c, Math.round(c.width / 2), Math.round(c.height / 2));
+    if (mid[0] === 238 && mid[1] === 242 && mid[2] === 241) throw new Error(device + ' shows only the outside colour');
+    seen.push(device + ' ' + c.width + 'x' + c.height);
+  }
+  return seen.join(', ');
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

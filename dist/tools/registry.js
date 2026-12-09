@@ -170,6 +170,110 @@ export const tools = [
     },
   },
 
+  /* ---------------- IMAGES (B4 studio) ---------------- */
+  {
+    slug: 'photo-text', cat: 'image', name: 'Write on a photo', nameBn: 'ছবির উপর লিখুন', nameHi: 'तस्वीर पर लिखें',
+    desc: 'Put a heading on the picture and a caption band along the bottom, the way notice boards and forms expect.',
+    descBn: 'ছবির উপরে শিরোনাম আর নিচে ক্যাপশন বসান, নোটিশ বোর্ড বা ফর্মের মতো।',
+    descHi: 'तस्वीर पर शीर्षक और नीचे कैप्शन पट्टी लगाएँ, जैसे नोटिस बोर्ड या फ़ॉर्म में होता है।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'text', label: 'Heading on the picture', type: 'text', placeholder: 'e.g. Site visit, 9 December' },
+      { name: 'position', label: 'Where the heading sits', type: 'select', value: 'bottom-center', options: [
+        { v: 'top-left', label: 'Top left' }, { v: 'top-center', label: 'Top centre' }, { v: 'top-right', label: 'Top right' },
+        { v: 'middle-left', label: 'Middle left' }, { v: 'middle-center', label: 'Middle' }, { v: 'middle-right', label: 'Middle right' },
+        { v: 'bottom-left', label: 'Bottom left' }, { v: 'bottom-center', label: 'Bottom centre' }, { v: 'bottom-right', label: 'Bottom right' },
+      ] },
+      { name: 'caption', label: 'Caption band at the bottom', type: 'text', placeholder: 'e.g. Photo taken by Arindam Sarkar' },
+      { name: 'captionBg', label: 'Band colour', type: 'color', value: '#000000' },
+      { name: 'captionColor', label: 'Caption text colour', type: 'color', value: '#ffffff' },
+      { name: 'color', label: 'Heading colour', type: 'color', value: '#ffffff' },
+      { name: 'size', label: 'Heading size (blank for automatic)', type: 'number' },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.addTextToImage(img, { text: opts.text, caption: opts.caption, position: opts.position, size: opts.size ? +opts.size : null, color: opts.color, captionBg: opts.captionBg, captionColor: opts.captionColor });
+        const blob = await E.canvasToBlob(c, 'image/jpeg', 0.92);
+        res.push(out(E.baseName(f.name) + '-written.jpg', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'screenshot-studio', cat: 'image', name: 'Make a screenshot look good', nameBn: 'স্ক্রিনশট সুন্দর করুন', nameHi: 'स्क्रीनशॉट सुंदर बनाएँ',
+    desc: 'Put a screenshot on a coloured background with padding, rounded corners and a soft shadow, ready for a report or a post.',
+    descBn: 'স্ক্রিনশটকে রঙিন ব্যাকগ্রাউন্ডে বসান, প্যাডিং, গোল কোণা আর নরম ছায়াসহ - রিপোর্ট বা পোস্টের জন্য।',
+    descHi: 'स्क्रीनशॉट को रंगीन बैकग्राउंड पर रखें, पैडिंग, गोल कोने और नरम छाया के साथ - रिपोर्ट या पोस्ट के लिए।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'back', label: 'Background', type: 'select', value: 'teal', options: [
+        { v: 'teal', label: 'Teal' }, { v: 'sunset', label: 'Sunset' }, { v: 'slate', label: 'Slate' }, { v: 'mint', label: 'Mint' }, { v: 'paper', label: 'Paper' }, { v: 'night', label: 'Night' },
+      ] },
+      { name: 'padding', label: 'Space around it (%)', type: 'number', value: 8 },
+      { name: 'radius', label: 'Rounded corners', type: 'number', value: 14 },
+      { name: 'bar', label: 'Add a window bar with three dots', type: 'select', value: 'no', options: [{ v: 'no', label: 'No' }, { v: 'yes', label: 'Yes' }] },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.screenshotStudio(img, { back: opts.back, padding: +opts.padding, radius: +opts.radius, bar: opts.bar === 'yes' });
+        const blob = await E.canvasToBlob(c, 'image/png');
+        res.push(out(E.baseName(f.name) + '-studio.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'meme-maker', cat: 'image', name: 'Meme text', nameBn: 'মিম লেখা', nameHi: 'मीम टेक्स्ट',
+    desc: 'Big outlined words at the top and bottom of a picture.',
+    descBn: 'ছবির উপরে-নিচে বড় সাদা লেখা কালো ধারসহ।',
+    descHi: 'तस्वीर के ऊपर-नीचे बड़ा सफ़ेद लिखा, काली धार के साथ।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'top', label: 'Top words', type: 'text', placeholder: 'e.g. WHEN THE FORM SAYS' },
+      { name: 'bottom', label: 'Bottom words', type: 'text', placeholder: 'e.g. UPLOAD BELOW 20 KB' },
+      { name: 'size', label: 'Text size (blank for automatic)', type: 'number' },
+      { name: 'color', label: 'Text colour', type: 'color', value: '#ffffff' },
+      { name: 'outline', label: 'Outline colour', type: 'color', value: '#000000' },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.memeImage(img, { top: opts.top, bottom: opts.bottom, size: opts.size ? +opts.size : null, color: opts.color, outline: opts.outline });
+        const blob = await E.canvasToBlob(c, 'image/jpeg', 0.92);
+        res.push(out(E.baseName(f.name) + '-meme.jpg', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'device-mockup', cat: 'image', name: 'Put a screenshot in a device', nameBn: 'স্ক্রিনশট ডিভাইসে বসান', nameHi: 'स्क्रीनशॉट डिवाइस में लगाएँ',
+    desc: 'Frame a picture inside a browser window, a laptop, a phone, a Windows window or a Mac window.',
+    descBn: 'ছবিকে ব্রাউজার, ল্যাপটপ, ফোন, উইন্ডোজ বা ম্যাক উইন্ডোর ভিতরে বসান।',
+    descHi: 'तस्वीर को ब्राउज़र, लैपटॉप, फ़ोन, विंडोज़ या मैक विंडो के अंदर लगाएँ।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'device', label: 'Frame', type: 'select', value: 'browser', options: [
+        { v: 'browser', label: 'Browser window' }, { v: 'laptop', label: 'Laptop' }, { v: 'phone', label: 'Phone' }, { v: 'windows', label: 'Windows window' }, { v: 'macos', label: 'Mac window' },
+      ] },
+      { name: 'back', label: 'Outside colour', type: 'color', value: '#eef2f1' },
+      { name: 'padding', label: 'Frame thickness (%)', type: 'number', value: 6 },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.deviceMockup(img, { device: opts.device, back: opts.back, padding: +opts.padding });
+        const blob = await E.canvasToBlob(c, 'image/png');
+        res.push(out(E.baseName(f.name) + '-' + opts.device + '.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
   /* ---------------- PDF ---------------- */
   {
     slug: 'merge-pdf', cat: 'pdf', name: 'Merge PDFs', nameBn: 'PDF জোড়া লাগান', nameHi: 'PDF जोड़ें',
