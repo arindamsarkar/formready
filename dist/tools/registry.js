@@ -2449,6 +2449,114 @@ export const tools = [
       return [out('code-image.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
     },
   },
+  /* ---------------- SOCIAL IMAGES (B14) ---------------- */
+  {
+    slug: 'social-image', cat: 'design', name: 'Social post image', nameBn: 'সোশ্যাল পোস্টের ছবি', nameHi: 'सोशल पोस्ट की तस्वीर',
+    desc: 'Type a headline and get a correctly sized picture for Instagram, LinkedIn, X, a link preview or a YouTube banner, with the safe area marked when it matters.',
+    descBn: 'হেডলাইন লিখুন, ইনস্টাগ্রাম-লিঙ্কডইন-X-লিংক প্রিভিউ-ইউটিউবের সঠিক মাপের ছবি পান, দরকারে নিরাপদ জায়গা দাগ দেওয়া।',
+    descHi: 'हेडलाइन लिखें, इंस्टाग्राम, लिंक्डइन, X, लिंक प्रीव्यू या यूट्यूब बैनर के सही माप की तस्वीर पाएँ, ज़रूरत पर सुरक्षित जगह अंकित।',
+    accept: 'image/*', multiple: false, noFiles: true, bigPreview: true,
+    textInput: 'The headline',
+    textPlaceholder: 'Admit cards are out',
+    fields: [
+      { name: 'size', label: 'Size', type: 'select', wide: true, value: 'insta-post', options: E.SOCIAL_SIZES.map((s) => ({ v: s.v, label: s.label + ' ' + s.w + '×' + s.h })) },
+      { name: 'subline', label: 'Smaller line under it (optional)', type: 'text', placeholder: 'Download from the link in bio' },
+      { name: 'style', label: 'Background', type: 'select', value: 'gradient', options: [
+        { v: 'solid', label: 'One colour' }, { v: 'gradient', label: 'Two colours, blended' },
+        { v: 'dots', label: 'Dots' }, { v: 'grid', label: 'Grid lines' },
+      ] },
+      { name: 'bg', label: 'Background colour', type: 'color', value: '#0f3d2e' },
+      { name: 'bg2', label: 'Second background colour', type: 'color', value: '#16624a' },
+      { name: 'accent', label: 'Small bar colour', type: 'color', value: '#f4b942' },
+      { name: 'ink', label: 'Text colour', type: 'color', value: '#ffffff' },
+      { name: 'align', label: 'Text lines up', type: 'select', value: 'left', options: [{ v: 'left', label: 'To the left' }, { v: 'center', label: 'In the middle' }] },
+      { name: 'logo', label: 'Small name in a corner (optional)', type: 'text', placeholder: 'FormReady' },
+      { name: 'logoPos', label: 'Where that name goes', type: 'select', value: 'bottom', options: [{ v: 'bottom', label: 'Bottom left' }, { v: 'top', label: 'Top left' }] },
+      { name: 'guides', label: 'Draw the safe area guide', type: 'check', value: false },
+      { name: 'format', label: 'File type', type: 'select', value: 'image/jpeg', options: [
+        { v: 'image/jpeg', label: 'JPG (smaller file)' }, { v: 'image/png', label: 'PNG (sharpest text)' },
+      ] },
+    ],
+    live: (text) => {
+      const val = (n) => { const el = document.querySelector('[name=' + n + ']'); return el ? el.value : ''; };
+      const tick = (n) => { const el = document.querySelector('[name=' + n + ']'); return !!(el && el.checked); };
+      const c = E.socialCard({
+        size: val('size') || 'insta-post', headline: (text || '').trim() || 'Your headline', subline: val('subline'),
+        bg: val('bg'), bg2: val('bg2'), style: val('style'), ink: val('ink'), accent: val('accent'),
+        align: val('align'), logo: val('logo'), logoPos: val('logoPos'), guides: tick('guides'), scale: 0.26,
+      });
+      return [{ label: 'Preview', value: '<img class="livepreview" alt="preview" src="' + c.toDataURL('image/png') + '">', html: true }];
+    },
+    async run({ opts }) {
+      const head = String(opts.text || '').trim();
+      if (!head) throw new Error('Type the headline first.');
+      const c = E.socialCard({
+        size: opts.size, headline: head, subline: opts.subline, bg: opts.bg, bg2: opts.bg2, style: opts.style,
+        ink: opts.ink, accent: opts.accent, align: opts.align, logo: opts.logo, logoPos: opts.logoPos, guides: !!opts.guides,
+      });
+      const jpg = opts.format !== 'image/png';
+      const blob = await E.canvasToBlob(c, jpg ? 'image/jpeg' : 'image/png', 0.92);
+      const size = E.socialSize(opts.size);
+      return [out(size.v + '-' + size.w + 'x' + size.h + (jpg ? '.jpg' : '.png'), blob, `${size.w}×${size.h} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'social-resize', cat: 'image', name: 'Fit a photo to a social size', nameBn: 'ছবি সোশ্যাল মাপে বসান', nameHi: 'तस्वीर को सोशल माप में बैठाएँ',
+    desc: 'Crop or pad a photo to the exact size Instagram, LinkedIn, X, a link preview or a YouTube banner wants, and pick which part of the picture stays.',
+    descBn: 'ছবি ঠিক মাপে কাটুন বা সাদা জায়গায় বসান, আর ছবির কোন অংশ থাকবে বেছে নিন।',
+    descHi: 'तस्वीर को सही माप में काटें या खाली जगह में बैठाएँ, और तय करें तस्वीर का कौन सा हिस्सा रहे।',
+    accept: 'image/*', multiple: false, bigPreview: true,
+    fields: [
+      { name: 'size', label: 'Size', type: 'select', wide: true, value: 'insta-post', options: E.SOCIAL_SIZES.map((s) => ({ v: s.v, label: s.label + ' ' + s.w + '×' + s.h })) },
+      { name: 'fit', label: 'How to fit it', type: 'select', value: 'cover', options: [
+        { v: 'cover', label: 'Fill the frame and cut the edges' }, { v: 'contain', label: 'Keep the whole picture and pad around it' },
+      ] },
+      { name: 'focal', label: 'Which part to keep (when filling)', type: 'select', value: 'center', options: [
+        { v: 'center', label: 'The middle' }, { v: 'top', label: 'The top' }, { v: 'bottom', label: 'The bottom' },
+        { v: 'left', label: 'The left' }, { v: 'right', label: 'The right' },
+      ] },
+      { name: 'bg', label: 'Colour around the picture (when padding)', type: 'color', value: '#ffffff' },
+      { name: 'guides', label: 'Draw the safe area guide', type: 'check', value: false },
+      { name: 'format', label: 'File type', type: 'select', value: 'image/jpeg', options: [
+        { v: 'image/jpeg', label: 'JPG (smaller file)' }, { v: 'image/png', label: 'PNG' },
+      ] },
+    ],
+    async run({ files, opts }) {
+      const img = await E.loadImage(files[0]);
+      const c = E.socialResize(img, { size: opts.size, fit: opts.fit, focal: opts.focal, bg: opts.bg, guides: !!opts.guides });
+      const jpg = opts.format !== 'image/png';
+      const blob = await E.canvasToBlob(c, jpg ? 'image/jpeg' : 'image/png', 0.92);
+      const size = E.socialSize(opts.size);
+      return [out(E.baseName(files[0].name) + '-' + size.w + 'x' + size.h + (jpg ? '.jpg' : '.png'), blob, `${size.w}×${size.h} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'profile-picture', cat: 'image', name: 'Profile picture', nameBn: 'প্রোফাইল ছবি', nameHi: 'प्रोफ़ाइल तस्वीर',
+    desc: 'Make a square profile picture from a photo or from initials, round, rounded or square, with or without a coloured ring.',
+    descBn: 'ছবি বা নামের আদ্যক্ষর থেকে বর্গাকার প্রোফাইল ছবি বানান - গোল, গোল কোণা বা চারকোনা, রঙিন রিং সহ বা ছাড়া।',
+    descHi: 'तस्वीर या नाम के अक्षरों से चौकोर प्रोफ़ाइल तस्वीर बनाएँ - गोल, गोल कोने या चौकोर, रंगीन रिंग के साथ या बिना।',
+    accept: 'image/*', multiple: false, bigPreview: true,
+    textInput: 'Initials or a name (used when no picture is picked)',
+    textPlaceholder: 'Arindam Sarkar',
+    fields: [
+      { name: 'shape', label: 'Shape', type: 'select', value: 'circle', options: [
+        { v: 'circle', label: 'Round' }, { v: 'rounded', label: 'Rounded square' }, { v: 'square', label: 'Square' },
+      ] },
+      { name: 'size', label: 'Pixels across', type: 'number', value: 512 },
+      { name: 'bg', label: 'Background (for initials)', type: 'color', value: '#0f3d2e' },
+      { name: 'ink', label: 'Letters colour', type: 'color', value: '#ffffff' },
+      { name: 'ringOn', label: 'Coloured ring around it', type: 'check', value: false },
+      { name: 'ring', label: 'Ring colour', type: 'color', value: '#f4b942' },
+    ],
+    async run({ files, opts }) {
+      const file = files && files[0];
+      const img = file ? await E.loadImage(file) : null;
+      if (!img && !String(opts.text || '').trim()) throw new Error('Pick a picture, or type initials to use instead.');
+      const c = E.avatarImage({ img, name: opts.text, bg: opts.bg, ink: opts.ink, ring: opts.ringOn ? opts.ring : '', shape: opts.shape, size: +opts.size || 512 });
+      const blob = await E.canvasToBlob(c, 'image/png');
+      return [out('profile-' + c.width + '.png', blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
 ];
 
 export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;

@@ -4094,3 +4094,208 @@ export function stripTracking(input) {
   }
   return { clean, removed: [...new Set(gone)] };
 }
+
+/* ---------- social image helpers (B14) ---------- */
+
+export const SOCIAL_SIZES = [
+  { v: 'insta-post', label: 'Instagram post', w: 1080, h: 1080 },
+  { v: 'insta-story', label: 'Instagram story or reel cover', w: 1080, h: 1920, safe: { top: 250, bottom: 330, left: 64, right: 64 } },
+  { v: 'li-banner', label: 'LinkedIn profile banner', w: 1584, h: 396, safe: { top: 60, bottom: 60, left: 320, right: 60 } },
+  { v: 'li-post', label: 'LinkedIn post', w: 1200, h: 627 },
+  { v: 'x-header', label: 'X header', w: 1500, h: 500, safe: { top: 50, bottom: 50, left: 60, right: 60 } },
+  { v: 'x-post', label: 'X post', w: 1600, h: 900 },
+  { v: 'og', label: 'Link preview (OG image)', w: 1200, h: 630 },
+  { v: 'yt-banner', label: 'YouTube channel banner', w: 2560, h: 1440, safe: { top: 508, bottom: 508, left: 507, right: 507 } },
+];
+
+export function socialSize(key) {
+  const s = SOCIAL_SIZES.find((x) => x.v === key);
+  if (!s) throw new Error('Pick a size first.');
+  return s;
+}
+
+function b14fit(ctx, text, { maxWidth, maxLines, start, min, weight, family }) {
+  const fam = family || 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+  let size = Math.round(start);
+  const floor = Math.max(8, Math.round(min));
+  for (;;) {
+    ctx.font = weight + ' ' + size + 'px ' + fam;
+    const lines = wrapText(ctx, text, maxWidth);
+    const tooWide = lines.some((l) => ctx.measureText(l).width > maxWidth + 1);
+    if ((lines.length <= maxLines && !tooWide) || size <= floor) {
+      return { size, lines: lines.slice(0, maxLines), font: ctx.font };
+    }
+    size = Math.max(floor, size - Math.max(1, Math.round(size * 0.05)));
+  }
+}
+
+function b14guides(ctx, s, k) {
+  if (!s.safe) return;
+  const x = s.safe.left * k, y = s.safe.top * k;
+  const w = (s.w - s.safe.left - s.safe.right) * k, h = (s.h - s.safe.top - s.safe.bottom) * k;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = Math.max(1, 3 * k);
+  ctx.setLineDash([16 * k, 11 * k]);
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+}
+
+export function socialCard({
+  size = 'insta-post', headline = '', subline = '', bg = '#0f3d2e', bg2 = '#14523c',
+  style = 'solid', ink = '#ffffff', accent = '#f4b942', align = 'left', logo = '',
+  logoPos = 'bottom', guides = false, scale = 1,
+} = {}) {
+  const s = socialSize(size);
+  const k = Math.max(0.08, Math.min(1, Number(scale) || 1));
+  const W = Math.round(s.w * k), H = Math.round(s.h * k);
+  const c = canvas(W, H);
+  const ctx = c.getContext('2d');
+  if (style === 'gradient') {
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, bg); g.addColorStop(1, bg2 || bg);
+    ctx.fillStyle = g;
+  } else {
+    ctx.fillStyle = bg;
+  }
+  ctx.fillRect(0, 0, W, H);
+  if (style === 'dots') {
+    const step = Math.max(10, Math.round(W * 0.045));
+    const r = Math.max(1, step * 0.075);
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    for (let y = step; y < H; y += step) for (let x = step; x < W; x += step) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+  } else if (style === 'grid') {
+    const step = Math.max(12, Math.round(W * 0.06));
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = Math.max(1, k * 2);
+    for (let x = step; x < W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = step; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  }
+  const pad = Math.round(Math.min(W, H) * 0.085);
+  const safeW = s.safe ? (s.w - s.safe.left - s.safe.right) * k : W;
+  const contentW = Math.max(40, Math.min(W - pad * 2, safeW * 0.94));
+  const cx = align === 'center' ? W / 2 : pad;
+  ctx.textAlign = align === 'center' ? 'center' : 'left';
+  const base = Math.min(W, H);
+
+  const head = headline && String(headline).trim()
+    ? b14fit(ctx, String(headline).trim(), { maxWidth: contentW, maxLines: s.h > s.w ? 6 : 4, start: base * 0.15, min: base * 0.045, weight: '800' })
+    : null;
+  const sub = subline && String(subline).trim()
+    ? b14fit(ctx, String(subline).trim(), { maxWidth: contentW, maxLines: 3, start: base * 0.06, min: base * 0.022, weight: '500' })
+    : null;
+  const logoText = logo && String(logo).trim() ? String(logo).trim() : '';
+  const logoSize = Math.max(10, Math.round(base * 0.036));
+
+  const barH = Math.max(4, Math.round(base * 0.012));
+  const barW = Math.max(28, Math.round(contentW * 0.13));
+  const gap = Math.round(base * 0.045);
+  const headLh = head ? Math.round(head.size * 1.16) : 0;
+  const subLh = sub ? Math.round(sub.size * 1.45) : 0;
+  const blockH = (head ? barH + gap + head.lines.length * headLh : 0) + (sub ? gap * 0.7 + sub.lines.length * subLh : 0);
+  const logoRoom = logoText ? logoSize + gap * 0.7 : 0;
+  const topLimit = pad + (logoText && logoPos === 'top' ? logoRoom : 0);
+  const bottomLimit = H - pad - (logoText && logoPos === 'bottom' ? logoRoom : 0);
+  let y = Math.round(topLimit + Math.max(0, (bottomLimit - topLimit - blockH) / 2));
+
+  if (head) {
+    ctx.fillStyle = accent;
+    const bx = align === 'center' ? cx - barW / 2 : cx;
+    roundRect(ctx, bx, y, barW, barH, barH / 2);
+    ctx.fill();
+    y += barH + gap;
+    ctx.fillStyle = ink;
+    ctx.font = head.font;
+    ctx.textBaseline = 'alphabetic';
+    for (const line of head.lines) { ctx.fillText(line, cx, y + head.size * 0.82); y += headLh; }
+  }
+  if (sub) {
+    y += gap * 0.7;
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.82;
+    ctx.font = sub.font;
+    for (const line of sub.lines) { ctx.fillText(line, cx, y + sub.size * 0.8); y += subLh; }
+    ctx.globalAlpha = 1;
+  }
+  if (logoText) {
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.92;
+    ctx.font = '700 ' + logoSize + 'px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    ctx.textAlign = 'left';
+    const ly = logoPos === 'top' ? pad + logoSize : H - pad;
+    ctx.fillText(logoText.slice(0, 40), pad, ly);
+    ctx.globalAlpha = 1;
+  }
+  if (guides) b14guides(ctx, s, k);
+  return c;
+}
+
+export function socialResize(img, { size = 'insta-post', fit = 'cover', focal = 'center', bg = '#ffffff', guides = false } = {}) {
+  const s = socialSize(size);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) throw new Error('That picture could not be read.');
+  const c = canvas(s.w, s.h, fit === 'cover' ? null : bg);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  if (fit === 'cover') {
+    const sc = Math.max(s.w / iw, s.h / ih);
+    const dw = iw * sc, dh = ih * sc;
+    const fx = focal === 'left' ? 0 : focal === 'right' ? 1 : 0.5;
+    const fy = focal === 'top' ? 0 : focal === 'bottom' ? 1 : 0.5;
+    ctx.drawImage(img, -(dw - s.w) * fx, -(dh - s.h) * fy, dw, dh);
+  } else {
+    const sc = Math.min(s.w / iw, s.h / ih);
+    const dw = iw * sc, dh = ih * sc;
+    ctx.drawImage(img, (s.w - dw) / 2, (s.h - dh) / 2, dw, dh);
+  }
+  if (guides) b14guides(ctx, s, 1);
+  return c;
+}
+
+export function initialsOf(text) {
+  const words = String(text == null ? '' : text).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  const first = words[0][0] || '';
+  const last = words.length > 1 ? words[words.length - 1][0] || '' : '';
+  return (first + last).toUpperCase().slice(0, 2);
+}
+
+export function avatarImage({ img = null, name = '', bg = '#0f3d2e', ink = '#ffffff', ring = '', shape = 'circle', size = 512 } = {}) {
+  const n = Math.min(2000, Math.max(64, Math.floor(Number(size)) || 512));
+  const c = canvas(n, n);
+  const ctx = c.getContext('2d');
+  const ringW = ring ? Math.round(n * 0.045) : 0;
+  const inset = ringW;
+  const box = n - inset * 2;
+  const radius = shape === 'square' ? 0 : shape === 'rounded' ? Math.round(box * 0.18) : box / 2;
+  ctx.save();
+  roundRect(ctx, inset, inset, box, box, radius);
+  ctx.clip();
+  if (img) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!iw || !ih) throw new Error('That picture could not be read.');
+    const sc = Math.max(box / iw, box / ih);
+    const dw = iw * sc, dh = ih * sc;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, inset - (dw - box) / 2, inset - (dh - box) / 2, dw, dh);
+  } else {
+    ctx.fillStyle = bg;
+    ctx.fillRect(inset, inset, box, box);
+    const label = initialsOf(name);
+    ctx.fillStyle = ink;
+    ctx.font = '700 ' + Math.round(box * (label.length > 1 ? 0.42 : 0.5)) + 'px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, n / 2, n / 2 + box * 0.02);
+  }
+  ctx.restore();
+  if (ring) {
+    ctx.save();
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = ringW;
+    roundRect(ctx, ringW / 2, ringW / 2, n - ringW, n - ringW, shape === 'square' ? 0 : shape === 'rounded' ? Math.round((n - ringW) * 0.18) : (n - ringW) / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  return c;
+}

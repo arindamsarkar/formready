@@ -453,7 +453,7 @@ function render() {
   if (tool.fields && tool.fields.length) {
     const form = el('div', 'fields');
     for (const f of tool.fields) {
-      const row = el('label', 'field');
+      const row = el('label', 'field' + (f.wide ? ' widefield' : ''));
       row.append(el('span', null, f.label));
       let input;
       if (f.type === 'select') {

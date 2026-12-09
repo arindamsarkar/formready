@@ -1520,6 +1520,90 @@ await test('tracking tags come off a link', async () => {
   return 'tags removed, real parameters kept, several links at once';
 });
 
+/* ---------- B14: social images ---------- */
+
+await test('every social size is the size the networks ask for', async () => {
+  const want = { 'insta-post': [1080, 1080], 'insta-story': [1080, 1920], 'li-banner': [1584, 396], 'li-post': [1200, 627], 'x-header': [1500, 500], 'x-post': [1600, 900], og: [1200, 630], 'yt-banner': [2560, 1440] };
+  for (const [k, [w, h]] of Object.entries(want)) {
+    const s = E.socialSize(k);
+    if (s.w !== w || s.h !== h) throw new Error(k + ': ' + s.w + 'x' + s.h);
+  }
+  if (E.SOCIAL_SIZES.length !== 8) throw new Error('size count: ' + E.SOCIAL_SIZES.length);
+  const yt = E.socialSize('yt-banner');
+  if (!yt.safe || yt.safe.left !== 507) throw new Error('youtube safe area: ' + JSON.stringify(yt.safe));
+  let threw = false;
+  try { E.socialSize('myspace'); } catch { threw = true; }
+  if (!threw) throw new Error('unknown size accepted');
+  return 'eight sizes and the YouTube safe box are right';
+});
+
+await test('a social card is drawn at the right size', async () => {
+  const c = E.socialCard({ size: 'insta-post', headline: 'Admit cards are out', subline: 'Download from the link in bio', style: 'gradient', bg: '#0f3d2e', bg2: '#16624a' });
+  if (c.width !== 1080 || c.height !== 1080) throw new Error('size: ' + c.width + 'x' + c.height);
+  const ctx = c.getContext('2d');
+  const corner = ctx.getImageData(4, 4, 1, 1).data;
+  const other = ctx.getImageData(1070, 1070, 1, 1).data;
+  if (corner[3] !== 255) throw new Error('background not painted');
+  if (corner[0] === other[0] && corner[1] === other[1] && corner[2] === other[2]) throw new Error('gradient is flat');
+  const small = E.socialCard({ size: 'insta-post', headline: 'Hi', scale: 0.26 });
+  if (small.width !== 281 || small.height !== 281) throw new Error('scaled size: ' + small.width);
+  const story = E.socialCard({ size: 'insta-story', headline: 'A longer headline that has to wrap over a few lines in a tall frame', style: 'dots' });
+  if (story.width !== 1080 || story.height !== 1920) throw new Error('story size: ' + story.width + 'x' + story.height);
+  let threw = false;
+  try { E.socialCard({ size: 'nope', headline: 'x' }); } catch { threw = true; }
+  if (!threw) throw new Error('bad size accepted');
+  return 'square, scaled and story cards drawn, gradient not flat';
+});
+
+await test('the card text is drawn inside the frame', async () => {
+  const c = E.socialCard({ size: 'og', headline: 'Admit cards are out', ink: '#ffffff', bg: '#000000', style: 'solid', accent: '#ffffff' });
+  const ctx = c.getContext('2d');
+  const data = ctx.getImageData(0, 0, c.width, c.height).data;
+  let white = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i] > 240 && data[i + 1] > 240 && data[i + 2] > 240) white++;
+  if (white < 500) throw new Error('almost nothing was drawn: ' + white + ' light pixels');
+  const empty = E.socialCard({ size: 'og', headline: '', bg: '#000000', style: 'solid' });
+  const edata = empty.getContext('2d').getImageData(0, 0, empty.width, empty.height).data;
+  let ewhite = 0;
+  for (let i = 0; i < edata.length; i += 4) if (edata[i] > 240) ewhite++;
+  if (ewhite > 50) throw new Error('something drawn without a headline: ' + ewhite);
+  return 'headline drawn, empty card left plain';
+});
+
+await test('a photo fits a social frame', async () => {
+  const base = E.canvas(400, 200, '#204060');
+  const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.src = base.toDataURL('image/png'); });
+  const cover = E.socialResize(img, { size: 'insta-post', fit: 'cover' });
+  if (cover.width !== 1080 || cover.height !== 1080) throw new Error('cover size: ' + cover.width + 'x' + cover.height);
+  const pad = E.socialResize(img, { size: 'insta-post', fit: 'contain', bg: '#ffffff' });
+  const px = pad.getContext('2d').getImageData(4, 4, 1, 1).data;
+  if (px[0] < 250 || px[1] < 250 || px[2] < 250) throw new Error('padding colour not painted: ' + px.join(','));
+  const mid = pad.getContext('2d').getImageData(540, 540, 1, 1).data;
+  if (Math.abs(mid[0] - 32) > 12) throw new Error('picture missing in the middle: ' + mid.join(','));
+  const top = E.socialResize(img, { size: 'yt-banner', fit: 'cover', focal: 'top' });
+  if (top.width !== 2560) throw new Error('banner width: ' + top.width);
+  return 'cover, contain with padding and the banner all correct';
+});
+
+await test('initials and profile pictures', async () => {
+  if (E.initialsOf('Arindam Sarkar') !== 'AS') throw new Error('initials: ' + E.initialsOf('Arindam Sarkar'));
+  if (E.initialsOf('meera') !== 'M') throw new Error('one word: ' + E.initialsOf('meera'));
+  if (E.initialsOf('  ') !== '?') throw new Error('empty: ' + E.initialsOf('  '));
+  const c = E.avatarImage({ name: 'Arindam Sarkar', bg: '#0f3d2e', ink: '#ffffff', shape: 'circle', size: 256 });
+  if (c.width !== 256 || c.height !== 256) throw new Error('size: ' + c.width);
+  const ctx = c.getContext('2d');
+  const corner = ctx.getImageData(2, 2, 1, 1).data;
+  if (corner[3] !== 0) throw new Error('circle should leave the corners empty: ' + corner.join(','));
+  const middle = ctx.getImageData(128, 128, 1, 1).data;
+  if (middle[3] !== 255) throw new Error('middle should be painted: ' + middle.join(','));
+  const square = E.avatarImage({ name: 'AS', bg: '#0f3d2e', shape: 'square', size: 128 });
+  if (square.getContext('2d').getImageData(2, 2, 1, 1).data[3] !== 255) throw new Error('square corner should be painted');
+  const ring = E.avatarImage({ name: 'AS', bg: '#0f3d2e', ring: '#f4b942', shape: 'circle', size: 200 });
+  const edge = ring.getContext('2d').getImageData(100, 3, 1, 1).data;
+  if (!(edge[0] > 200 && edge[1] > 140 && edge[2] < 120)) throw new Error('ring not drawn: ' + edge.join(','));
+  return 'initials, round, square and the ring all drawn';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

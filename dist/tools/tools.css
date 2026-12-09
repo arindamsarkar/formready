@@ -113,3 +113,11 @@
   border: 1px solid var(--line);
   border-radius: 12px;
 }
+
+.livepreview {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
