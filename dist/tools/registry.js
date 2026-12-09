@@ -1240,19 +1240,31 @@ export const tools = [
     desc: 'Change case, trim spaces, sort or de-duplicate lines, find and replace.',
     descBn: 'বড়/ছোট হাতের অক্ষর, স্পেস, লাইন সাজানো, খোঁজা-বদলানো।',
     descHi: 'छोटे/बड़े अक्षर, स्पेस, पंक्तियाँ क्रम में, खोजें-बदलें।',
-    accept: '.txt,.csv,.md,.json,text/plain,text/csv', multiple: false,
+    accept: '.txt,.csv,.md,.json,text/plain,text/csv', multiple: false, textInput: 'Your text (or pick a file below)',
+    textPlaceholder: 'paste text here, or choose a file',
     fields: [
       { name: 'mode', label: 'Change', type: 'select', value: 'clean', options: [{ v: 'clean', label: 'Tidy spaces and blank lines' }, { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' }, { v: 'sentence', label: 'Sentence case' }, { v: 'snake', label: 'snake_case' }, { v: 'kebab', label: 'kebab-case' }, { v: 'none', label: 'No case change' }] },
       { name: 'find', label: 'Find', type: 'text' },
       { name: 'replace', label: 'Replace with', type: 'text' },
       { name: 'sortLines', label: 'Sort lines A to Z', type: 'check' },
       { name: 'dedupeLines', label: 'Remove repeated lines', type: 'check' },
+      { name: 'lineOrder', label: 'Lines', type: 'select', value: 'none', options: [
+        { v: 'none', label: 'Leave the order alone' }, { v: 'az', label: 'Sort A to Z' }, { v: 'za', label: 'Sort Z to A' },
+        { v: 'length', label: 'Sort shortest line first' }, { v: 'numeric', label: 'Sort by the number on each line' },
+        { v: 'reverse', label: 'Turn the order around' }, { v: 'shuffle', label: 'Shuffle the lines' },
+        { v: 'noblank', label: 'Drop blank lines' }, { v: 'number', label: 'Number the lines' },
+        { v: 'trimend', label: 'Strip spaces at the end of lines' }, { v: 'wrap', label: 'Wrap long lines' },
+      ] },
+      { name: 'width', label: 'Wrap at (characters)', type: 'number', value: 72, min: 10, max: 200 },
     ],
     async run({ files, opts }) {
-      const text = await files[0].text();
-      const outText = E.transformText(text, { mode: opts.mode, find: opts.find, replace: opts.replace, sortLines: !!opts.sortLines, dedupeLines: !!opts.dedupeLines });
+      const text = files.length ? await files[0].text() : (opts.text || '');
+      if (!text.trim()) throw new Error('Pick a file or paste some text first.');
+      const cased = E.transformText(text, { mode: opts.mode, find: opts.find, replace: opts.replace, sortLines: !!opts.sortLines, dedupeLines: !!opts.dedupeLines });
+      const outText = E.lineOps(cased, { mode: opts.lineOrder || 'none', width: opts.width });
       const blob = E.toBlob(new TextEncoder().encode(outText), 'text/plain');
-      return [out(E.baseName(files[0].name) + '-fixed.txt', blob, outText.length + ' characters · ' + E.fmtKB(blob.size))];
+      const name = files.length ? E.baseName(files[0].name) + '-fixed.txt' : 'text-fixed.txt';
+      return [out(name, blob, outText.length + ' characters · ' + E.fmtKB(blob.size))];
     },
   },
   {
@@ -1260,16 +1272,22 @@ export const tools = [
     desc: 'Words, characters, sentences and reading time for any text file.',
     descBn: 'শব্দ, অক্ষর, বাক্য আর পড়ার সময়।',
     descHi: 'शब्द, अक्षर, वाक्य और पढ़ने का समय।',
-    accept: '.txt,.csv,.md,text/plain,text/csv', multiple: true,
+    accept: '.txt,.csv,.md,text/plain,text/csv', multiple: true, textInput: 'Your text (or pick files below)',
+    textPlaceholder: 'paste text here, or choose files',
     fields: [],
-    async run({ files }) {
+    async run({ files, opts }) {
       const lines = [];
+      if (!files.length) {
+        const st = E.textStats(opts.text || '');
+        if (!st.chars) throw new Error('Paste some text or pick a file first.');
+        lines.push(E.describeStats(st, 'Pasted text'));
+      }
       for (const f of files) {
         const st = E.textStats(await f.text());
-        lines.push(f.name + ': ' + st.words + ' words, ' + st.chars + ' characters, ' + st.sentences + ' sentences, ' + st.lines + ' lines, about ' + st.readMinutes + ' min to read');
+        lines.push(E.describeStats(st, f.name));
       }
       const text = lines.join('\n') + '\n';
-      return [out('word-count.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), lines.length + ' file(s)')];
+      return [out('word-count.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), lines.length + (lines.length === 1 ? ' item' : ' items') + ' counted')];
     },
   },
   /* ---------------- TEXT (B6) ---------------- */
@@ -1344,6 +1362,34 @@ export const tools = [
       const report = E.extractReport(found);
       const blob = E.toBlob(new TextEncoder().encode(report), 'text/plain');
       return [out('extracted.txt', blob, total + (total === 1 ? ' item' : ' items') + ' found · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'text-counters', cat: 'text', name: 'Count words and characters as you type', nameBn: 'লিখলেই শব্দ আর অক্ষর গুনুন', nameHi: 'लिखते ही शब्द और अक्षर गिनें',
+    desc: 'Live counts for anything you paste: characters with and without spaces, words, different words, sentences, paragraphs, lines, plus reading and speaking time.',
+    descBn: 'পেস্ট করলেই সাথে সাথে গোনা: অক্ষর, স্পেস ছাড়া অক্ষর, শব্দ, আলাদা শব্দ, বাক্য, প্যারা, লাইন, পড়ার ও বলার সময়।',
+    descHi: 'पेस्ट करते ही गिनती: अक्षर, बिना स्पेस अक्षर, शब्द, अलग शब्द, वाक्य, पैराग्राफ़, पंक्तियाँ, पढ़ने और बोलने का समय।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'start typing or paste here, the counts move as you go',
+    fields: [],
+    live: (text) => E.liveTextStats(text),
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type or paste some text first.');
+      const st = E.textStats(src);
+      const rows = [
+        'Characters: ' + st.chars,
+        'Characters without spaces: ' + st.charsNoSpaces,
+        'Words: ' + st.words,
+        'Different words: ' + st.uniqueWords,
+        'Sentences: ' + st.sentences,
+        'Paragraphs: ' + st.paragraphs,
+        'Lines: ' + st.lines + ' (' + st.nonEmptyLines + ' with something on them)',
+        'Reading time: about ' + st.readMinutes + ' min',
+        'Speaking time: about ' + st.speakMinutes + ' min',
+      ];
+      const blob = E.toBlob(new TextEncoder().encode(rows.join('\n') + '\n'), 'text/plain');
+      return [out('text-counts.txt', blob, st.words + (st.words === 1 ? ' word' : ' words') + ' · ' + E.fmtKB(blob.size))];
     },
   },
   /* ---------------- EVERYDAY (B4) ---------------- */

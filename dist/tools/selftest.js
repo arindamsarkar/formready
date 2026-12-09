@@ -914,6 +914,43 @@ await test('fix text file tool uses the same case engine', async () => {
   return 'file tool matches the typed tool';
 });
 
+
+await test('line tools reorder, number and wrap lines', async () => {
+  const src = 'banana\napple\n\ncherry';
+  if (E.lineOps(src, { mode: 'az' }) !== 'apple\nbanana\ncherry\n') throw new Error('az gave ' + JSON.stringify(E.lineOps(src, { mode: 'az' })));
+  if (E.lineOps(src, { mode: 'za' }) !== 'cherry\nbanana\napple\n') throw new Error('za gave ' + JSON.stringify(E.lineOps(src, { mode: 'za' })));
+  if (E.lineOps(src, { mode: 'reverse' }) !== 'cherry\n\napple\nbanana') throw new Error('reverse wrong');
+  if (E.lineOps(src, { mode: 'noblank' }) !== 'banana\napple\ncherry') throw new Error('noblank wrong');
+  if (E.lineOps('a\nbb\nccc', { mode: 'length' }) !== 'a\nbb\nccc') throw new Error('length wrong');
+  if (E.lineOps('10 - x\n2 - y\n33 - z', { mode: 'numeric' }) !== '2 - y\n10 - x\n33 - z') throw new Error('numeric gave ' + JSON.stringify(E.lineOps('10 - x\n2 - y\n33 - z', { mode: 'numeric' })));
+  const numbered = E.lineOps('one\ntwo\nthree', { mode: 'number' });
+  if (!numbered.startsWith('1. one') || !numbered.endsWith('3. three')) throw new Error('numbering gave ' + numbered);
+  const wrapped = E.lineOps('aaa bbb ccc ddd', { mode: 'wrap', width: 10 });
+  if (wrapped.split('\n').length < 2 || wrapped.split('\n').some((l) => l.length > 10)) throw new Error('wrap gave ' + JSON.stringify(wrapped));
+  const shuffled = E.lineOps('a\nb\nc\nd\ne\nf\ng\nh', { mode: 'shuffle' }).split('\n').sort().join('');
+  if (shuffled !== 'abcdefgh') throw new Error('shuffle lost or added lines');
+  return 'az, za, reverse, noblank, length, numeric, number, wrap, shuffle all correct';
+});
+
+await test('counters give characters, words, paragraphs and times', async () => {
+  const st = E.textStats('Hello there. This is a test.\n\nSecond paragraph here.');
+  if (st.words !== 9) throw new Error('words ' + st.words);
+  if (st.sentences !== 3) throw new Error('sentences ' + st.sentences);
+  if (st.paragraphs !== 2) throw new Error('paragraphs ' + st.paragraphs);
+  if (st.charsNoSpaces !== st.chars - 9) throw new Error('no-space count ' + st.charsNoSpaces + ' vs ' + st.chars);
+  if (st.readMinutes < 1 || st.speakMinutes < 1) throw new Error('times missing');
+  const rows = E.liveTextStats('one two two');
+  if (rows.length !== 10) throw new Error('live rows ' + rows.length);
+  if (!rows.some((r) => r.label === 'Different words' && r.value === '2')) throw new Error('unique words wrong: ' + JSON.stringify(rows));
+  const empty = E.textStats('');
+  if (empty.words !== 0 || empty.paragraphs !== 0 || empty.readMinutes !== 0) throw new Error('empty text not zeroed');
+  const one = E.describeStats(E.textStats('Just one line here'), 'Pasted text');
+  if (/1 words|1 sentences|1 lines|1 paragraphs/.test(one)) throw new Error('singular forms wrong: ' + one);
+  const many = E.describeStats(E.textStats('One line. Two line.\n\nNew para'), 'doc.txt');
+  if (!/2 paragraphs/.test(many) || !/2 sentences/.test(many) || !/1 minute to read/.test(many)) throw new Error('plural forms wrong: ' + many);
+  return '9 words, 3 sentences, 2 paragraphs, unique words and empty text all correct';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

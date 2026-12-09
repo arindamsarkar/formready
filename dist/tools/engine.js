@@ -2196,11 +2196,94 @@ export function transformText(text, { mode = 'trim', find = '', replace = '', so
 }
 
 export function textStats(text) {
-  const words = (text.match(/\S+/g) || []).length;
-  const chars = text.length;
-  const sentences = (text.match(/[^.!?]+[.!?]+/g) || []).length || (words ? 1 : 0);
-  const lines = text ? text.split('\n').length : 0;
-  return { words, chars, sentences, lines, readMinutes: Math.max(1, Math.round(words / 200)) };
+  const t = String(text == null ? '' : text);
+  const words = (t.match(/\S+/g) || []).length;
+  const chars = t.length;
+  const charsNoSpaces = t.replace(/\s/g, '').length;
+  const sentences = (t.match(/[^.!?]+[.!?]+/g) || []).length || (words ? 1 : 0);
+  const paragraphs = t.trim() ? t.trim().split(/\n\s*\n/).filter((b) => b.trim()).length : 0;
+  const lines = t ? t.split('\n').length : 0;
+  const nonEmptyLines = t ? t.split('\n').filter((l) => l.trim()).length : 0;
+  const uniqueWords = new Set((t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || [])).size;
+  return {
+    words, chars, charsNoSpaces, sentences, paragraphs, lines, nonEmptyLines, uniqueWords,
+    readMinutes: words ? Math.max(1, Math.round(words / 200)) : 0,
+    speakMinutes: words ? Math.max(1, Math.round(words / 130)) : 0,
+  };
+}
+
+/* live counter rows for the text counter tool: label plus formatted value */
+export function liveTextStats(text) {
+  const st = textStats(text);
+  const mins = (m) => (m ? m + (m === 1 ? ' minute' : ' minutes') : '0 minutes');
+  return [
+    { label: 'Characters', value: String(st.chars) },
+    { label: 'Characters, no spaces', value: String(st.charsNoSpaces) },
+    { label: 'Words', value: String(st.words) },
+    { label: 'Different words', value: String(st.uniqueWords) },
+    { label: 'Sentences', value: String(st.sentences) },
+    { label: 'Paragraphs', value: String(st.paragraphs) },
+    { label: 'Lines', value: String(st.lines) },
+    { label: 'Lines with something on them', value: String(st.nonEmptyLines) },
+    { label: 'Reading time', value: mins(st.readMinutes) },
+    { label: 'Speaking time', value: mins(st.speakMinutes) },
+  ];
+}
+
+/* one plain sentence describing a text's size, with singular and plural kept straight */
+export function describeStats(st, label = 'Text') {
+  const p = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  return label + ': ' + p(st.words, 'word', 'words') + ', ' + p(st.chars, 'character', 'characters') + ' (' + st.charsNoSpaces + ' without spaces), '
+    + p(st.uniqueWords, 'different word', 'different words') + ', ' + p(st.sentences, 'sentence', 'sentences') + ', '
+    + p(st.paragraphs, 'paragraph', 'paragraphs') + ', ' + p(st.lines, 'line', 'lines') + ', about '
+    + (st.readMinutes ? p(st.readMinutes, 'minute', 'minutes') : 'no time') + ' to read, '
+    + (st.speakMinutes ? p(st.speakMinutes, 'minute', 'minutes') : 'no time') + ' to say out loud';
+}
+
+/* line-shape operations: ordering, numbering and wrapping */
+export function lineOps(text, { mode = 'none', width = 0 } = {}) {
+  const t = String(text == null ? '' : text);
+  const lines = t.split('\n');
+  const trimEnds = (list) => list.map((l) => l.replace(/\s+$/, ''));
+  let out = lines;
+  // blank lines carry no order, so a sort keeps them together at the end instead of scattering them
+  const solid = lines.filter((l) => l.trim());
+  const blanks = lines.filter((l) => !l.trim());
+  if (mode === 'az') out = [...solid].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })).concat(blanks);
+  else if (mode === 'za') out = [...solid].sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' })).concat(blanks);
+  else if (mode === 'length') out = [...solid].sort((a, b) => a.trim().length - b.trim().length).concat(blanks);
+  else if (mode === 'numeric') out = [...solid].sort((a, b) => {
+    const na = parseFloat(a.replace(/[^\d.-]/g, '')), nb = parseFloat(b.replace(/[^\d.-]/g, ''));
+    if (Number.isNaN(na) && Number.isNaN(nb)) return 0;
+    if (Number.isNaN(na)) return 1;
+    if (Number.isNaN(nb)) return -1;
+    return na - nb;
+  }).concat(blanks);
+  else if (mode === 'reverse') out = [...lines].reverse();
+  else if (mode === 'shuffle') {
+    out = [...lines];
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  } else if (mode === 'noblank') out = lines.filter((l) => l.trim());
+  else if (mode === 'number') {
+    const pad = String(lines.length).length;
+    let n = 0;
+    out = lines.map((l) => (l.trim() ? String(++n).padStart(pad, ' ') + '. ' + l : l));
+  } else if (mode === 'trimend') out = trimEnds(lines);
+  else if (mode === 'wrap') {
+    const w = Math.max(10, Math.min(200, Number(width) || 72));
+    out = [];
+    for (const l of lines) {
+      if (!l.trim()) { out.push(''); continue; }
+      let cur = '';
+      for (const word of l.split(/\s+/)) {
+        if (!cur) cur = word;
+        else if ((cur + ' ' + word).length <= w) cur += ' ' + word;
+        else { out.push(cur); cur = word; }
+      }
+      if (cur) out.push(cur);
+    }
+  }
+  return out.join('\n');
 }
 
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {

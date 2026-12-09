@@ -419,6 +419,21 @@ function render() {
     const ta = el('textarea'); ta.name = 'text'; ta.rows = 6; ta.placeholder = tool.textPlaceholder || '';
     box.append(ta);
     panel.append(box);
+    if (tool.live) {
+      const live = el('div', 'livebox'); live.id = 'livebox';
+      const paint = () => {
+        const rows = tool.live(ta.value) || [];
+        live.innerHTML = '';
+        for (const r of rows) {
+          const cell = el('div', 'livecell');
+          cell.append(el('strong', null, String(r.value)), el('span', 'fine', r.label));
+          live.append(cell);
+        }
+      };
+      ta.addEventListener('input', paint);
+      paint();
+      panel.append(live);
+    }
   }
   if (tool.custom === 'crop') { const c = el('div'); panel.append(c); mountCrop(c); }
   if (tool.custom === 'redact') { const c = el('div'); panel.append(c); mountRedact(c); }

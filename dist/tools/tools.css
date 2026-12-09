@@ -85,3 +85,9 @@
   word-break: break-word;
   color: var(--ink, #1c2024);
 }
+
+.livebox { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.livecell { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line, #e3e6ea); border-radius: 10px; background: var(--paper, #fff); }
+.livecell strong { font-size: 20px; line-height: 1.1; color: var(--ink, #1c2024); }
+.livecell .fine { font-size: 11.5px; color: var(--muted, #667); }
+@media (max-width: 480px) { .livebox { grid-template-columns: repeat(2, 1fr); } .livecell strong { font-size: 17px; } }
