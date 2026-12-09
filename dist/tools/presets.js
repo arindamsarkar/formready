@@ -1,0 +1,43 @@
+/* Notice-specific, versioned presets. Every preset names the exam, year, official notice and the
+   exact rule it encodes. Do not add brand-wide "SSC photo" style presets without a current notice. */
+export const presets = [
+  {
+    id: 'ssc-gd-2026-signature',
+    label: 'SSC GD Constable 2026 - signature',
+    exam: 'SSC GD Constable 2026',
+    kind: 'signature',
+    minKB: 10,
+    maxKB: 20,
+    format: 'image/jpeg',
+    notice: 'SSC GD Constable 2026 notice, sections 8.4–8.7',
+    url: 'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/notice_01122025.pdf',
+    note: 'The signature is uploaded as a scanned JPEG in 10–20 KB. The photograph is captured live on the application portal, so there is no photo file to prepare for this exam.',
+    verified: '2026-12-09',
+  },
+  {
+    id: 'ibps-photo-2026',
+    label: 'IBPS 2026–27 - photograph',
+    exam: 'IBPS 2026–27',
+    kind: 'photo',
+    minKB: 20,
+    maxKB: 50,
+    format: 'image/jpeg',
+    notice: 'IBPS calendar 2026–27 (each exam notice gives the final specification)',
+    url: 'https://www.ibps.in/wp-content/uploads/IBPS_CALENDAR_2026-27_final.pdf',
+    note: 'JPEG photograph 20–50 KB, plus live capture during the application. Check the individual exam notice before submitting.',
+    verified: '2026-12-09',
+  },
+  {
+    id: 'custom',
+    label: 'Custom profile',
+    exam: 'Custom',
+    kind: 'any',
+    minKB: 0,
+    maxKB: 50,
+    format: 'image/jpeg',
+    notice: 'Your own values',
+    url: '',
+    note: 'Set your own KB range and format from the form you are filling.',
+    verified: '',
+  },
+];

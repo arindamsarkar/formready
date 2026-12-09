@@ -1,0 +1,981 @@
+import * as E from './engine.js';
+import { presets } from './presets.js';
+
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const FORMATS = [
+  { v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }, { v: 'image/webp', label: 'WebP' },
+];
+const presetOptions = presets.map((p) => ({ v: p.id, label: p.label }));
+
+export const cats = [
+  { id: 'image', name: 'Images', nameBn: 'ছবি', nameHi: 'तस्वीरें' },
+  { id: 'pdf', name: 'PDF', nameBn: 'পিডিএফ', nameHi: 'पीडीएफ' },
+  { id: 'media', name: 'Audio & video', nameBn: 'অডিও ও ভিডিও', nameHi: 'ऑडियो और वीडियो' },
+  { id: 'utilities', name: 'Everyday', nameBn: 'প্রতিদিনের', nameHi: 'रोज़मर्रा' },
+  { id: 'dev', name: 'Developer', nameBn: 'ডেভেলপার', nameHi: 'डेवलपर' },
+  { id: 'design', name: 'Design', nameBn: 'ডিজাইন', nameHi: 'डिज़ाइन' },
+  { id: 'business', name: 'Business', nameBn: 'ব্যবসা', nameHi: 'बिज़नेस' },
+  { id: 'files', name: 'Files', nameBn: 'ফাইল', nameHi: 'फ़ाइलें' },
+  { id: 'data', name: 'Data', nameBn: 'ডেটা', nameHi: 'डेटा' },
+  { id: 'text', name: 'Text', nameBn: 'লেখা', nameHi: 'टेक्स्ट' },
+  { id: 'forms', name: 'Exam forms', nameBn: 'পরীক্ষার ফর্ম', nameHi: 'परीक्षा फॉर्म' },
+];
+
+function out(name, blob, note) { return { name, blob, note }; }
+function pdfBytes(bytes, name, note) { return out(name, E.toBlob(bytes, 'application/pdf'), note); }
+
+export const tools = [
+  /* ---------------- IMAGES ---------------- */
+  {
+    slug: 'resize-image', cat: 'image', name: 'Resize image', nameBn: 'ছবির মাপ বদলান', nameHi: 'तस्वीर का साइज़ बदलें',
+    desc: 'Set a width, height or both. Keeps the shape, pads to a frame, or fills it.',
+    descBn: 'চওড়া/উচ্চতা দিন। অনুপাত রাখুন, সাদা ফ্রেমে বসান বা ভরে দিন।',
+    descHi: 'चौड़ाई/ऊँचाई दें। अनुपात रखें, सफ़ेद फ्रेम में बैठाएँ या भरें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'width', label: 'Width (px)', type: 'number', placeholder: 'e.g. 600' },
+      { name: 'height', label: 'Height (px)', type: 'number', placeholder: 'e.g. 800' },
+      { name: 'fit', label: 'Fit', type: 'select', value: 'contain', options: [{ v: 'contain', label: 'Fit inside (white padding)' }, { v: 'cover', label: 'Fill and crop edges' }, { v: 'stretch', label: 'Stretch' }] },
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: FORMATS },
+      { name: 'maxKB', label: 'Also compress to max KB (optional)', type: 'number', placeholder: 'e.g. 50' },
+      { name: 'bg', label: 'Padding colour', type: 'color', value: '#ffffff' },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        let w = opts.width ? +opts.width : 0, h = opts.height ? +opts.height : 0;
+        if (!w && !h) throw new Error('Enter a width or a height.');
+        const ratio = img.naturalHeight / img.naturalWidth;
+        if (w && !h) h = Math.round(w * ratio);
+        if (h && !w) w = Math.round(h / ratio);
+        let c = E.drawImage(img, { width: w, height: h, fit: opts.fit, bg: opts.bg });
+        let blob = await E.canvasToBlob(c, opts.format, 0.92);
+        let note = `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`;
+        if (opts.maxKB) {
+          const r = await E.compressToMax(c, { maxKB: +opts.maxKB, format: opts.format, bg: opts.bg });
+          blob = r.blob; note = `${r.width}×${r.height} · ${E.fmtKB(blob.size)} (limit ${opts.maxKB} KB)`;
+        }
+        res.push(out(E.baseName(f.name) + '-' + c.width + 'x' + c.height + '.' + EXT[opts.format], blob, note));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'crop-image', cat: 'image', name: 'Crop image', nameBn: 'ছবি ক্রপ করুন', nameHi: 'तस्वीर क्रॉप करें',
+    desc: 'Drag a box on the photo and keep only that part. One photo at a time.',
+    descBn: 'ছবির উপর বক্স টেনে শুধু ওই অংশ রাখুন। একবারে একটা ছবি।',
+    descHi: 'फ़ोटो पर बॉक्स खींचकर सिर्फ़ वही हिस्सा रखें। एक बार में एक तस्वीर।',
+    accept: 'image/*', multiple: false, custom: 'crop',
+    fields: [
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: FORMATS },
+      { name: 'maxKB', label: 'Also compress to max KB (optional)', type: 'number' },
+    ],
+    async run({ files, opts }) {
+      const f = files[0]; const img = await E.loadImage(f);
+      if (!opts.cropRect) throw new Error('Drag a box on the preview first.');
+      const c = E.cropCanvas(img, opts.cropRect, { format: opts.format, bg: '#ffffff' });
+      let blob = await E.canvasToBlob(c, opts.format, 0.92);
+      let note = `cropped to ${c.width}×${c.height} · ${E.fmtKB(blob.size)}`;
+      if (opts.maxKB) { const r = await E.compressToMax(c, { maxKB: +opts.maxKB, format: opts.format, bg: '#ffffff' }); blob = r.blob; note = `${r.width}×${r.height} · ${E.fmtKB(blob.size)} (limit ${opts.maxKB} KB)`; }
+      return [out(E.baseName(f.name) + '-crop.' + EXT[opts.format], blob, note)];
+    },
+  },
+  {
+    slug: 'rotate-image', cat: 'image', name: 'Rotate & flip', nameBn: 'ঘোরান ও উল্টান', nameHi: 'घुमाएँ और पलटें',
+    desc: 'Turn a sideways scan upright, or mirror it.',
+    descBn: 'বাঁকা স্ক্যান সোজা করুন বা মিরর করুন।',
+    descHi: 'तिरछा स्कैन सीधा करें या मिरर करें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'rotate', label: 'Rotate', type: 'select', value: '90', options: [{ v: '90', label: '90° clockwise' }, { v: '180', label: '180°' }, { v: '270', label: '90° anticlockwise' }] },
+      { name: 'flipH', label: 'Mirror left-right', type: 'check' },
+      { name: 'flipV', label: 'Flip upside down', type: 'check' },
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.drawImage(img, { rotate: +opts.rotate, flipH: opts.flipH, flipV: opts.flipV, bg: '#ffffff' });
+        const blob = await E.canvasToBlob(c, opts.format, 0.92);
+        res.push(out(E.baseName(f.name) + '-rotated.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'compress-image', cat: 'image', name: 'Compress photo to KB', nameBn: 'ছবি KB-তে ছোট করুন', nameHi: 'फ़ोटो को KB में छोटा करें',
+    desc: 'Hit an exact KB limit, or a range like 10–20 KB. Shrinks only when quality alone is not enough.',
+    descBn: 'ঠিক KB সীমা বা ১০–২০ KB-এর মতো রেঞ্জে আনুন।',
+    descHi: 'ठीक KB सीमा या 10–20 KB जैसी रेंज में लाएँ।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'preset', label: 'Exam preset (optional)', type: 'select', value: '', options: [{ v: '', label: 'No preset - my own numbers' }, ...presetOptions.filter((p) => p.v !== 'custom')] },
+      { name: 'maxKB', label: 'Maximum KB', type: 'number', value: 50 },
+      { name: 'minKB', label: 'Minimum KB (optional)', type: 'number', placeholder: 'e.g. 10' },
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      const preset = presets.find((p) => p.id === opts.preset);
+      const maxKB = preset ? preset.maxKB : +opts.maxKB;
+      const minKB = preset ? preset.minKB : (+opts.minKB || 0);
+      const format = preset ? preset.format : opts.format;
+      if (!maxKB) throw new Error('Enter a maximum KB.');
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const r = minKB ? await E.fitToRange(img, { minKB, maxKB, format })
+          : await E.compressToMax(img, { maxKB, format });
+        const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
+        const note = `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}` + (minKB ? ` · target ${minKB}-${maxKB} KB` : ` · limit ${maxKB} KB`) + grew + (r.overLimit ? ' · could not get under the limit' : '');
+        res.push(out(E.baseName(f.name) + '-small.' + EXT[format], r.blob, note));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'images-to-pdf', cat: 'image', name: 'Images to PDF', nameBn: 'ছবি থেকে PDF', nameHi: 'तस्वीरों से PDF',
+    desc: 'One photo or scan per page. Drag them in the order you want.',
+    descBn: 'প্রতি পাতায় একটা ছবি। যে ক্রমে চান সেভাবে দিন।',
+    descHi: 'हर पन्ने पर एक तस्वीर। जिस क्रम में चाहें दें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'pageSize', label: 'Page size', type: 'select', value: 'a4', options: [{ v: 'a4', label: 'A4 portrait' }, { v: 'a4-landscape', label: 'A4 landscape' }, { v: 'fit', label: 'Page fits the image' }] },
+      { name: 'margin', label: 'Margin (pt)', type: 'number', value: 18 },
+      { name: 'quality', label: 'Image quality', type: 'select', value: '0.92', options: [{ v: '0.92', label: 'High' }, { v: '0.8', label: 'Medium' }, { v: '0.65', label: 'Small file' }] },
+    ],
+    async run({ files, opts, log }) {
+      const items = [];
+      for (const f of files) { log('Reading ' + f.name); items.push({ image: await E.loadImage(f) }); }
+      const bytes = await E.imagesToPdf(items, { pageSize: opts.pageSize, margin: +opts.margin, quality: +opts.quality });
+      return [pdfBytes(bytes, 'images-' + items.length + '-pages.pdf', items.length + ' page(s) · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'photo-signature-sheet', cat: 'image', name: 'Photo + signature sheet', nameBn: 'ছবি + সই শিট', nameHi: 'फ़ोटो + हस्ताक्षर शीट',
+    desc: 'Print your photo and signature together on one A4 sheet.',
+    descBn: 'এক A4 পাতায় ছবি আর সই একসাথে প্রিন্ট করুন।',
+    descHi: 'एक A4 पन्ने पर फ़ोटो और हस्ताक्षर साथ प्रिंट करें।',
+    accept: 'image/*', multiple: false, slots: [{ id: 'photo', label: 'Photo' }, { id: 'signature', label: 'Signature' }],
+    fields: [
+      { name: 'name', label: 'Name (optional)', type: 'text' },
+      { name: 'date', label: 'Date (optional)', type: 'text' },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: [{ v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }] },
+    ],
+    async run({ slots, opts }) {
+      const c = await E.photoSignatureSheet({ photo: slots.photo, signature: slots.signature, name: opts.name, date: opts.date });
+      const blob = await E.canvasToBlob(c, opts.format, 0.92);
+      return [out('photo-signature-sheet.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+
+  /* ---------------- PDF ---------------- */
+  {
+    slug: 'merge-pdf', cat: 'pdf', name: 'Merge PDFs', nameBn: 'PDF জোড়া লাগান', nameHi: 'PDF जोड़ें',
+    desc: 'Join several PDFs into one, in the order you add them.',
+    descBn: 'কয়েকটা PDF একসাথে করুন, যে ক্রমে দেবেন সেই ক্রমে।',
+    descHi: 'कई PDF एक साथ करें, जिस क्रम में देंगे उसी में।',
+    accept: 'application/pdf', multiple: true,
+    fields: [{ name: 'sort', label: 'Order', type: 'select', value: 'added', options: [{ v: 'added', label: 'Order I added them' }, { v: 'name', label: 'File name A–Z' }] }],
+    async run({ files, opts }) {
+      const list = opts.sort === 'name' ? [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : files;
+      const arr = [];
+      for (const f of list) arr.push(await E.toBytes(f));
+      const bytes = await E.mergePdfs(arr);
+      return [pdfBytes(bytes, 'merged.pdf', list.length + ' PDFs joined · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'split-pdf', cat: 'pdf', name: 'Split PDF', nameBn: 'PDF ভাগ করুন', nameHi: 'PDF अलग करें',
+    desc: 'Pull out pages or ranges into separate files.',
+    descBn: 'পাতা বা রেঞ্জ আলাদা ফাইলে বের করুন।',
+    descHi: 'पन्ने या रेंज अलग फ़ाइलों में निकालें।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'ranges', label: 'Pages (e.g. 1-3, 5, 8-10)', type: 'text', value: '1' },
+      { name: 'pack', label: 'Output', type: 'select', value: 'each', options: [{ v: 'each', label: 'One file per range' }, { v: 'one', label: 'One file with everything' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0]; const bytes = await E.toBytes(f);
+      const total = await E.pdfPageCount(bytes);
+      const ranges = E.parseRanges(opts.ranges, total);
+      const parts = await E.splitPdf(bytes, ranges, E.baseName(f.name));
+      if (opts.pack === 'one' && parts.length > 1) {
+        const merged = await E.mergePdfs(parts.map((p) => p.bytes));
+        return [pdfBytes(merged, E.baseName(f.name) + '-selected.pdf', parts.length + ' ranges · ' + E.fmtKB(merged.length))];
+      }
+      return parts.map((p) => pdfBytes(p.bytes, p.name, E.fmtKB(p.bytes.length)));
+    },
+  },
+  {
+    slug: 'compress-pdf', cat: 'pdf', name: 'Compress PDF to KB', nameBn: 'PDF KB-তে ছোট করুন', nameHi: 'PDF को KB में छोटा करें',
+    desc: 'Bring a PDF under a KB limit by rebuilding its pages as images.',
+    descBn: 'পাতাগুলো ছবি করে PDF নির্দিষ্ট KB-র নিচে আনুন।',
+    descHi: 'पन्नों को तस्वीर बनाकर PDF को तय KB से नीचे लाएँ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [{ name: 'maxKB', label: 'Maximum KB', type: 'number', value: 200 }],
+    warn: 'This turns pages into images: selectable text, links and form fields are lost. Check readability before uploading.',
+    async run({ files, opts, log }) {
+      const f = files[0]; const bytes = await E.toBytes(f);
+      const r = await E.compressPdfToMax(bytes, { maxKB: +opts.maxKB, onStep: (s) => log(`Trying ${s.dpi} dpi at quality ${s.quality.toFixed(2)} → ${E.fmtKB(s.size)}`) });
+      return [pdfBytes(r.bytes, E.baseName(f.name) + '-small.pdf', `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi` + (r.overLimit ? ' · could not get under the limit' : ''))];
+    },
+  },
+  {
+    slug: 'pdf-to-jpg', cat: 'pdf', name: 'PDF to JPG', nameBn: 'PDF থেকে JPG', nameHi: 'PDF से JPG',
+    desc: 'Turn PDF pages into images, or a ZIP of images.',
+    descBn: 'PDF-এর পাতা ছবিতে, বা ছবিগুলোর ZIP।',
+    descHi: 'PDF के पन्ने तस्वीरों में, या तस्वीरों की ZIP।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'dpi', label: 'Resolution', type: 'select', value: '150', options: [{ v: '96', label: '96 dpi (screen)' }, { v: '150', label: '150 dpi' }, { v: '200', label: '200 dpi (sharp)' }] },
+      { name: 'format', label: 'Format', type: 'select', value: 'image/jpeg', options: [{ v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }] },
+    ],
+    async run({ files, opts, log }) {
+      const f = files[0]; const bytes = await E.toBytes(f);
+      const imgs = await E.pdfToImages(bytes, { dpi: +opts.dpi, format: opts.format, onPage: (n, t) => log(`Page ${n} of ${t}`) });
+      const res = imgs.map((i) => out(i.name, i.blob, E.fmtKB(i.blob.size)));
+      if (res.length > 1) {
+        const entries = [];
+        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
+        const zip = E.zipFiles(entries);
+        res.push(out(E.baseName(f.name) + '-pages.zip', E.toBlob(zip, 'application/zip'), res.length + ' images zipped · ' + E.fmtKB(zip.length)));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'remove-metadata', cat: 'pdf', name: 'Remove metadata', nameBn: 'মেটাডেটা মুছুন', nameHi: 'मेटाडेटा हटाएँ',
+    desc: 'Strip hidden camera, location and document details. Works on photos and PDFs.',
+    descBn: 'ক্যামেরা, লোকেশন আর ডকুমেন্টের লুকানো তথ্য মুছুন। ছবি ও PDF-এ।',
+    descHi: 'कैमरा, लोकेशन और दस्तावेज़ की छिपी जानकारी हटाएँ। तस्वीरों और PDF पर।',
+    accept: 'image/*,application/pdf', multiple: true,
+    fields: [],
+    async run({ files }) {
+      const res = [];
+      for (const f of files) {
+        if (f.type === 'application/pdf' || E.extName(f.name) === 'pdf') {
+          const bytes = await E.stripPdfMetadata(await E.toBytes(f));
+          res.push(pdfBytes(bytes, E.baseName(f.name) + '-clean.pdf', 'title, author, producer and XMP cleared · ' + E.fmtKB(bytes.length)));
+        } else {
+          const img = await E.loadImage(f);
+          const c = E.drawImage(img, { fit: 'stretch', bg: '#ffffff' });
+          const isPng = f.type === 'image/png';
+          const blob = await E.canvasToBlob(c, isPng ? 'image/png' : 'image/jpeg', 0.95);
+          res.push(out(E.baseName(f.name) + '-clean.' + (isPng ? 'png' : 'jpg'), blob, 'EXIF, camera and GPS removed · ' + E.fmtKB(blob.size)));
+        }
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'watermark-pdf', cat: 'pdf', name: 'Watermark PDF', nameBn: 'PDF-এ ওয়াটারমার্ক', nameHi: 'PDF पर वॉटरमार्क',
+    desc: 'Stamp text such as SAMPLE or DRAFT across every page.',
+    descBn: 'প্রতিটা পাতায় SAMPLE বা DRAFT-এর মতো লেখা বসান।',
+    descHi: 'हर पन्ने पर SAMPLE या DRAFT जैसा टेक्स्ट लगाएँ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'text', label: 'Watermark text', type: 'text', value: 'SAMPLE' },
+      { name: 'opacity', label: 'Opacity', type: 'select', value: '0.18', options: [{ v: '0.10', label: 'Light' }, { v: '0.18', label: 'Medium' }, { v: '0.30', label: 'Strong' }] },
+      { name: 'size', label: 'Text size', type: 'number', value: 60 },
+      { name: 'rotation', label: 'Angle', type: 'select', value: '45', options: [{ v: '45', label: '45°' }, { v: '0', label: 'Flat' }, { v: '-45', label: '-45°' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.watermarkPdf(await E.toBytes(f), { text: opts.text || 'SAMPLE', opacity: +opts.opacity, size: +opts.size, rotation: +opts.rotation });
+      return [pdfBytes(bytes, E.baseName(f.name) + '-watermarked.pdf', E.fmtKB(bytes.length))];
+    },
+  },
+
+  /* ---------------- FORMS ---------------- */
+  {
+    slug: 'exam-presets', cat: 'forms', name: 'Exam photo & signature', nameBn: 'পরীক্ষার ছবি ও সই', nameHi: 'परीक्षा फ़ोटो और हस्ताक्षर',
+    desc: 'Pick a verified exam notice and get a file that matches its KB rule.',
+    descBn: 'যাচাই করা বিজ্ঞপ্তি বেছে নিন, তার KB নিয়মে ফাইল তৈরি হবে।',
+    descHi: 'सत्यापित सूचना चुनें, उसके KB नियम में फ़ाइल बनेगी।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'preset', label: 'Exam', type: 'select', value: presets[0].id, options: presetOptions },
+      { name: 'minKB', label: 'Minimum KB (custom profile only)', type: 'number' },
+      { name: 'maxKB', label: 'Maximum KB (custom profile only)', type: 'number' },
+    ],
+    async run({ files, opts }) {
+      const p = presets.find((x) => x.id === opts.preset) || presets[0];
+      const minKB = p.id === 'custom' ? (+opts.minKB || 0) : p.minKB;
+      const maxKB = p.id === 'custom' ? +opts.maxKB : p.maxKB;
+      if (!maxKB) throw new Error('Enter a maximum KB for the custom profile.');
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const r = await E.fitToRange(img, { minKB, maxKB, format: p.format });
+        const ok = !r.overLimit && r.blob.size >= E.kb(minKB) && r.blob.size <= E.kb(maxKB);
+        const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
+        res.push(out(E.baseName(f.name) + '-' + p.id + '.jpg', r.blob,
+          `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)} · ${ok ? 'inside' : 'outside'} ${minKB}-${maxKB} KB` + grew));
+      }
+      return res;
+    },
+  },
+  /* ---------------- IMAGES (B2) ---------------- */
+  {
+    slug: 'convert-image', cat: 'image', name: 'Convert image', nameBn: 'ছবির ফরম্যাট বদলান', nameHi: 'तस्वीर का फ़ॉर्मैट बदलें',
+    desc: 'JPG, PNG or WebP, one file or a whole batch.',
+    descBn: 'JPG, PNG বা WebP - একটা বা অনেকগুলো একসাথে।',
+    descHi: 'JPG, PNG या WebP - एक या ढेर सारी एक साथ।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'format', label: 'Convert to', type: 'select', value: 'image/webp', options: FORMATS },
+      { name: 'quality', label: 'Quality', type: 'select', value: '0.9', options: [{ v: '0.95', label: 'Best' }, { v: '0.9', label: 'High' }, { v: '0.75', label: 'Smaller' }] },
+      { name: 'bg', label: 'Background for JPG', type: 'color', value: '#ffffff' },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.drawImage(img, { fit: 'stretch', bg: opts.bg });
+        const blob = await E.canvasToBlob(c, opts.format, +opts.quality);
+        res.push(out(E.baseName(f.name) + '.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'image-filters', cat: 'image', name: 'Adjust photo', nameBn: 'ছবি ঠিক করুন', nameHi: 'तस्वीर सुधारें',
+    desc: 'Brightness, contrast, colour and blur for a dull scan.',
+    descBn: 'অন্ধকার স্ক্যান উজ্জ্বল, স্পষ্ট বা রঙিন করুন।',
+    descHi: 'फीके स्कैन को चमकीला, साफ़ या रंगीन करें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'brightness', label: 'Brightness %', type: 'number', value: 100 },
+      { name: 'contrast', label: 'Contrast %', type: 'number', value: 100 },
+      { name: 'saturation', label: 'Colour %', type: 'number', value: 100 },
+      { name: 'grayscale', label: 'Black & white %', type: 'number', value: 0 },
+      { name: 'blur', label: 'Blur (px)', type: 'number', value: 0 },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.applyFilters(img, { brightness: +opts.brightness, contrast: +opts.contrast, saturation: +opts.saturation, grayscale: +opts.grayscale, blur: +opts.blur });
+        const blob = await E.canvasToBlob(c, opts.format, 0.92);
+        res.push(out(E.baseName(f.name) + '-adjusted.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'image-border', cat: 'image', name: 'Add border', nameBn: 'বর্ডার দিন', nameHi: 'बॉर्डर लगाएँ',
+    desc: 'White or coloured padding around a photo, optional soft shadow.',
+    descBn: 'ছবির চারপাশে সাদা বা রঙিন মার্জিন, চাইলে হালকা ছায়া।',
+    descHi: 'तस्वीर के चारों ओर सफ़ेद या रंगीन मार्जिन, चाहें तो हल्की छाया।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'pad', label: 'Border width (px)', type: 'number', value: 24 },
+      { name: 'color', label: 'Border colour', type: 'color', value: '#ffffff' },
+      { name: 'shadow', label: 'Soft shadow', type: 'check' },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.addBorder(img, { pad: +opts.pad, color: opts.color, shadow: opts.shadow });
+        const blob = await E.canvasToBlob(c, opts.format, 0.92);
+        res.push(out(E.baseName(f.name) + '-border.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'watermark-image', cat: 'image', name: 'Watermark photo', nameBn: 'ছবিতে ওয়াটারমার্ক', nameHi: 'तस्वीर पर वॉटरमार्क',
+    desc: 'Repeat text such as your name or "sample" across a photo.',
+    descBn: 'নাম বা "sample" লেখা ছবি জুড়ে বসান।',
+    descHi: 'नाम या "sample" लिखा हुआ तस्वीर पर बिछाएँ।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'text', label: 'Text', type: 'text', value: 'SAMPLE' },
+      { name: 'opacity', label: 'Opacity', type: 'select', value: '0.25', options: [{ v: '0.12', label: 'Light' }, { v: '0.25', label: 'Medium' }, { v: '0.45', label: 'Strong' }] },
+      { name: 'size', label: 'Text size (px, blank = auto)', type: 'number' },
+      { name: 'color', label: 'Colour', type: 'color', value: '#ffffff' },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      const res = [];
+      for (const f of files) {
+        const img = await E.loadImage(f);
+        const c = E.watermarkImage(img, { text: opts.text || 'SAMPLE', opacity: +opts.opacity, size: opts.size ? +opts.size : null, color: opts.color });
+        const blob = await E.canvasToBlob(c, opts.format, 0.92);
+        res.push(out(E.baseName(f.name) + '-marked.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`));
+      }
+      return res;
+    },
+  },
+  {
+    slug: 'merge-images', cat: 'image', name: 'Join photos', nameBn: 'ছবি জোড়া লাগান', nameHi: 'तस्वीरें जोड़ें',
+    desc: 'Stack scans one below another, side by side, or as a grid.',
+    descBn: 'স্ক্যানগুলো উপর-নিচ, পাশাপাশি বা গ্রিডে সাজান।',
+    descHi: 'स्कैन को ऊपर-नीचे, अगल-बगल या ग्रिड में रखें।',
+    accept: 'image/*', multiple: true,
+    fields: [
+      { name: 'mode', label: 'Layout', type: 'select', value: 'vertical', options: [{ v: 'vertical', label: 'One below another' }, { v: 'horizontal', label: 'Side by side' }, { v: 'grid', label: 'Grid' }] },
+      { name: 'gap', label: 'Gap (px)', type: 'number', value: 12 },
+      { name: 'cols', label: 'Grid columns', type: 'number', value: 2 },
+      { name: 'bg', label: 'Background', type: 'color', value: '#ffffff' },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS },
+    ],
+    async run({ files, opts }) {
+      if (files.length < 2) throw new Error('Add at least two images.');
+      const imgs = [];
+      for (const f of files) imgs.push(await E.loadImage(f));
+      const c = E.mergeImages(imgs, { mode: opts.mode, gap: +opts.gap, cols: +opts.cols, bg: opts.bg });
+      const blob = await E.canvasToBlob(c, opts.format, 0.92);
+      return [out('joined-' + files.length + '-photos.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'favicon-set', cat: 'image', name: 'Favicon set', nameBn: 'ফ্যাভিকন সেট', nameHi: 'फ़ेविकॉन सेट',
+    desc: 'Nine PNG icons from 16 to 512 px, zipped, for a website or app.',
+    descBn: '১৬ থেকে ৫১২ পিক্সেল, নয়টা PNG আইকন, ZIP-এ।',
+    descHi: '16 से 512 पिक्सेल, नौ PNG आइकन, ZIP में।',
+    accept: 'image/*', multiple: false,
+    fields: [],
+    async run({ files }) {
+      const img = await E.loadImage(files[0]);
+      const icons = await E.faviconSet(img);
+      const entries = [];
+      for (const i of icons) entries.push({ name: i.name, bytes: await E.toBytes(i.blob) });
+      const zip = E.zipFiles(entries);
+      const res = [out('favicons.zip', E.toBlob(zip, 'application/zip'), icons.length + ' PNG icons · ' + E.fmtKB(zip.length))];
+      for (const i of icons.slice(-2)) res.push(out(i.name, i.blob, E.fmtKB(i.blob.size)));
+      return res;
+    },
+  },
+  {
+    slug: 'palette', cat: 'image', name: 'Colour palette', nameBn: 'রঙের প্যালেট', nameHi: 'रंग पैलेट',
+    desc: 'Pull the main colours out of a photo or logo.',
+    descBn: 'ছবি বা লোগো থেকে প্রধান রঙগুলো বের করুন।',
+    descHi: 'तस्वीर या लोगो के मुख्य रंग निकालें।',
+    accept: 'image/*', multiple: false,
+    fields: [{ name: 'n', label: 'How many colours', type: 'number', value: 8 }],
+    async run({ files, opts }) {
+      const img = await E.loadImage(files[0]);
+      const { colors, strip } = E.paletteOf(img, Math.min(12, Math.max(3, +opts.n || 8)));
+      const png = await E.canvasToBlob(strip, 'image/png');
+      const txt = colors.map((c, i) => (i + 1) + '. ' + c.hex).join('\n') + '\n';
+      return [
+        out('palette.png', png, colors.length + ' colours'),
+        out('palette.txt', E.toBlob(new TextEncoder().encode(txt), 'text/plain'), 'hex codes'),
+      ];
+    },
+  },
+  {
+    slug: 'compare-images', cat: 'image', name: 'Compare two photos', nameBn: 'দুই ছবি মেলান', nameHi: 'दो तस्वीरें मिलाएँ',
+    desc: 'Put two photos side by side on one image.',
+    descBn: 'দুইটা ছবি পাশাপাশি একসাথে দেখুন।',
+    descHi: 'दो तस्वीरें अगल-बगल एक साथ देखें।',
+    accept: 'image/*', multiple: false, alsoFiles: true, slots: [{ id: 'b', label: 'Second photo' }],
+    fields: [{ name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS }],
+    async run({ files, slots, opts }) {
+      if (!files[0] || !slots.b) throw new Error('Add both photos.');
+      const a = await E.loadImage(files[0]), b = await E.loadImage(slots.b);
+      const c = E.compareImages(a, b);
+      const blob = await E.canvasToBlob(c, opts.format, 0.92);
+      return [out('comparison.' + EXT[opts.format], blob, `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`)];
+    },
+  },
+  {
+    slug: 'redact-image', cat: 'image', name: 'Hide part of a photo', nameBn: 'ছবির অংশ ঢাকুন', nameHi: 'तस्वीर का हिस्सा छिपाएँ',
+    desc: 'Drag black boxes over an ID number, address or anything private.',
+    descBn: 'আইডি নম্বর, ঠিকানা বা গোপন অংশে কালো বক্স টেনে দিন।',
+    descHi: 'आईडी नंबर, पता या निजी हिस्से पर काला बॉक्स खींचें।',
+    accept: 'image/*', multiple: false, custom: 'redact',
+    fields: [{ name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: FORMATS }],
+    async run({ files, opts }) {
+      if (!opts.boxes || !opts.boxes.length) throw new Error('Drag at least one box on the photo.');
+      const img = await E.loadImage(files[0]);
+      const c = E.redactImage(img, opts.boxes);
+      const blob = await E.canvasToBlob(c, opts.format, 0.92);
+      return [out(E.baseName(files[0].name) + '-hidden.' + EXT[opts.format], blob, opts.boxes.length + ' box(es) hidden · ' + E.fmtKB(blob.size))];
+    },
+  },
+
+  /* ---------------- PDF (B2) ---------------- */
+  {
+    slug: 'organize-pdf', cat: 'pdf', name: 'Reorder PDF pages', nameBn: 'PDF-এর পাতা সাজান', nameHi: 'PDF के पन्ने क्रम में लगाएँ',
+    desc: 'Change page order, drop pages you do not need, or rotate everything.',
+    descBn: 'পাতার ক্রম বদলান, অদরকারি পাতা বাদ দিন বা ঘোরান।',
+    descHi: 'पन्नों का क्रम बदलें, फ़ालतू पन्ने हटाएँ या घुमाएँ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'order', label: 'New order (e.g. 3,1,2 or 2-4,1)', type: 'text', placeholder: 'blank = keep order' },
+      { name: 'remove', label: 'Remove pages (e.g. 2, 5-6)', type: 'text' },
+      { name: 'rotate', label: 'Rotate every page', type: 'select', value: '0', options: [{ v: '0', label: 'No rotation' }, { v: '90', label: '90°' }, { v: '180', label: '180°' }, { v: '270', label: '270°' }] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.organizePdf(await E.toBytes(f), { order: opts.order, remove: opts.remove, rotate: +opts.rotate });
+      const n = await E.pdfPageCount(bytes);
+      return [pdfBytes(bytes, E.baseName(f.name) + '-organized.pdf', n + ' pages · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'pdf-to-text', cat: 'pdf', name: 'PDF to text', nameBn: 'PDF থেকে লেখা', nameHi: 'PDF से टेक्स्ट',
+    desc: 'Pull the written text out of a PDF into a plain text file.',
+    descBn: 'PDF-এর লেখা বের করে সাধারণ টেক্সট ফাইলে নিন।',
+    descHi: 'PDF का लिखा हुआ टेक्स्ट सादी फ़ाइल में निकालें।',
+    accept: 'application/pdf', multiple: false,
+    fields: [],
+    warn: 'Works on PDFs with real text. A scan or photo of a page has no text layer and will come out empty.',
+    async run({ files, log }) {
+      const f = files[0];
+      const text = await E.pdfToText(await E.toBytes(f), { onPage: (n, t) => log('Reading page ' + n + ' of ' + t) });
+      const blob = E.toBlob(new TextEncoder().encode(text), 'text/plain');
+      return [out(E.baseName(f.name) + '.txt', blob, text.replace(/---.*?---/g, '').trim().length + ' characters · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'page-numbers', cat: 'pdf', name: 'Add page numbers', nameBn: 'পাতা নম্বর দিন', nameHi: 'पन्ना नंबर लगाएँ',
+    desc: 'Number the pages, starting from any number.',
+    descBn: 'যেকোনো সংখ্যা থেকে পাতা নম্বর দিন।',
+    descHi: 'किसी भी संख्या से पन्ना नंबर लगाएँ।',
+    accept: 'application/pdf', multiple: false,
+    fields: [
+      { name: 'position', label: 'Position', type: 'select', value: 'bottom-center', options: [{ v: 'bottom-center', label: 'Bottom centre' }, { v: 'bottom-right', label: 'Bottom right' }, { v: 'bottom-left', label: 'Bottom left' }, { v: 'top-right', label: 'Top right' }] },
+      { name: 'start', label: 'First number', type: 'number', value: 1 },
+      { name: 'size', label: 'Text size', type: 'number', value: 10 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const bytes = await E.addPageNumbers(await E.toBytes(f), { position: opts.position, start: +opts.start, size: +opts.size });
+      return [pdfBytes(bytes, E.baseName(f.name) + '-numbered.pdf', E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'sign-pdf', cat: 'pdf', name: 'Put a signature on a PDF', nameBn: 'PDF-এ সই বসান', nameHi: 'PDF पर हस्ताक्षर लगाएँ',
+    desc: 'Stamp a signature image in a corner of the first, last or every page.',
+    descBn: 'সইয়ের ছবি প্রথম, শেষ বা সব পাতার কোণে বসান।',
+    descHi: 'हस्ताक्षर की तस्वीर पहले, आख़िरी या हर पन्ने के कोने पर लगाएँ।',
+    accept: 'image/*', multiple: false, alsoFiles: true, fileAccept: 'application/pdf', slots: [{ id: 'signature', label: 'Signature image' }],
+    fields: [
+      { name: 'page', label: 'Which page', type: 'select', value: 'last', options: [{ v: 'last', label: 'Last page' }, { v: 'first', label: 'First page' }, { v: 'all', label: 'Every page' }] },
+      { name: 'corner', label: 'Corner', type: 'select', value: 'bottom-right', options: [{ v: 'bottom-right', label: 'Bottom right' }, { v: 'bottom-left', label: 'Bottom left' }, { v: 'top-right', label: 'Top right' }, { v: 'top-left', label: 'Top left' }] },
+      { name: 'widthMm', label: 'Signature width (mm)', type: 'number', value: 45 },
+    ],
+    warn: 'This adds a visible signature image. It is not a digital signature certificate.',
+    async run({ files, slots, opts }) {
+      if (!files[0] || !slots.signature) throw new Error('Add the PDF and the signature image.');
+      const bytes = await E.stampImageOnPdf(await E.toBytes(files[0]), slots.signature, { page: opts.page, corner: opts.corner, widthMm: +opts.widthMm });
+      return [pdfBytes(bytes, E.baseName(files[0].name) + '-signed.pdf', E.fmtKB(bytes.length))];
+    },
+  },
+  /* ---------------- FILES (B3) ---------------- */
+  {
+    slug: 'zip-files', cat: 'files', name: 'Make a ZIP', nameBn: 'ZIP বানান', nameHi: 'ZIP बनाएँ',
+    desc: 'Bundle any files into one ZIP, in the order you add them.',
+    descBn: 'যেকোনো ফাইল একসাথে এক ZIP-এ বাঁধুন।',
+    descHi: 'कोई भी फ़ाइलें एक ZIP में बाँधें।',
+    accept: '*/*', multiple: true,
+    fields: [{ name: 'name', label: 'ZIP file name', type: 'text', value: 'files.zip' }],
+    async run({ files, opts }) {
+      const bytes = await E.zipEntries(files);
+      return [out((opts.name || 'files.zip').replace(/\.zip$/i, '') + '.zip', E.toBlob(bytes, 'application/zip'), files.length + ' files · ' + E.fmtKB(bytes.length))];
+    },
+  },
+  {
+    slug: 'unzip', cat: 'files', name: 'Open a ZIP', nameBn: 'ZIP খুলুন', nameHi: 'ZIP खोलें',
+    desc: 'Take a ZIP apart and download what is inside.',
+    descBn: 'ZIP খুলে ভিতরের ফাইলগুলো নামান।',
+    descHi: 'ZIP खोलकर अंदर की फ़ाइलें डाउनलोड करें।',
+    accept: '.zip,application/zip,application/x-zip-compressed', multiple: false,
+    fields: [],
+    async run({ files }) {
+      const list = E.unzipAll(await E.toBytes(files[0]));
+      if (!list.length) throw new Error('This ZIP is empty or unreadable.');
+      return list.slice(0, 50).map((f) => out(f.name, f.blob, E.fmtKB(f.blob.size)));
+    },
+  },
+  {
+    slug: 'file-inspector', cat: 'files', name: 'Inspect a file', nameBn: 'ফাইল পরীক্ষা করুন', nameHi: 'फ़ाइल जाँचें',
+    desc: 'Size, type, image size or PDF page count, and the SHA-256 fingerprint.',
+    descBn: 'সাইজ, ধরন, ছবির মাপ বা PDF পাতার সংখ্যা, আর SHA-256।',
+    descHi: 'साइज़, क़िस्म, तस्वीर का नाप या PDF पन्ने, और SHA-256।',
+    accept: '*/*', multiple: true,
+    fields: [],
+    async run({ files, log }) {
+      const lines = [];
+      for (const f of files) {
+        log('Reading ' + f.name);
+        const i = await E.inspectFile(f);
+        lines.push([i.name, '  size: ' + i.size + ' bytes (' + E.fmtKB(i.size) + ')', '  type: ' + i.type,
+          i.width ? '  image: ' + i.width + ' x ' + i.height + ' px' : '', i.pages ? '  pages: ' + i.pages : '',
+          i.sha256 ? '  sha256: ' + i.sha256 : '  sha256: skipped (over 8 MB)'].filter(Boolean).join('\n'));
+      }
+      const text = lines.join('\n\n') + '\n';
+      const blob = E.toBlob(new TextEncoder().encode(text), 'text/plain');
+      return [out('file-report.txt', blob, files.length + ' file(s) described')];
+    },
+  },
+  {
+    slug: 'rename-files', cat: 'files', name: 'Rename a batch', nameBn: 'একসাথে নাম বদলান', nameHi: 'झुंड में नाम बदलें',
+    desc: 'Number files in order and get them back as a ZIP. Use {name}, {n}, {ext}.',
+    descBn: 'ক্রম অনুযায়ী নম্বর দিন, ZIP-এ ফেরত পান। {name}, {n}, {ext} ব্যবহার করুন।',
+    descHi: 'क्रम से नंबर दें, ZIP में वापस पाएँ। {name}, {n}, {ext} इस्तेमाल करें।',
+    accept: '*/*', multiple: true,
+    fields: [
+      { name: 'pattern', label: 'Name pattern', type: 'text', value: 'document-{n}' },
+      { name: 'start', label: 'Start number', type: 'number', value: 1 },
+      { name: 'pad', label: 'Digits', type: 'number', value: 3 },
+    ],
+    async run({ files, opts }) {
+      const plan = E.renameFiles(files, { pattern: opts.pattern || 'file-{n}', start: +opts.start || 1, pad: +opts.pad || 3 });
+      const entries = [];
+      for (const p of plan) entries.push({ name: p.name, bytes: await E.toBytes(p.file) });
+      const zip = E.zipFiles(entries);
+      return [out('renamed.zip', E.toBlob(zip, 'application/zip'), plan.length + ' files · first: ' + plan[0].name)];
+    },
+  },
+
+  /* ---------------- DATA (B3) ---------------- */
+  {
+    slug: 'csv-json', cat: 'data', name: 'CSV and JSON', nameBn: 'CSV ও JSON', nameHi: 'CSV और JSON',
+    desc: 'Turn a CSV into JSON, or JSON into a CSV table.',
+    descBn: 'CSV থেকে JSON, বা JSON থেকে CSV টেবিল।',
+    descHi: 'CSV से JSON, या JSON से CSV टेबल।',
+    accept: '.csv,.json,.txt,text/csv,application/json,text/plain', multiple: false,
+    fields: [{ name: 'dir', label: 'Direction', type: 'select', value: 'csv2json', options: [{ v: 'csv2json', label: 'CSV to JSON' }, { v: 'json2csv', label: 'JSON to CSV' }] }],
+    async run({ files, opts }) {
+      const text = await files[0].text();
+      const base = E.baseName(files[0].name);
+      if (opts.dir === 'csv2json') {
+        const json = E.csvToJson(text);
+        const blob = E.toBlob(new TextEncoder().encode(json), 'application/json');
+        return [out(base + '.json', blob, JSON.parse(json).length + ' rows · ' + E.fmtKB(blob.size))];
+      }
+      const csv = E.jsonToCsv(text);
+      const blob = E.toBlob(new TextEncoder().encode(csv), 'text/csv');
+      return [out(base + '.csv', blob, (csv.split('\n').length - 1) + ' rows · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'csv-clean', cat: 'data', name: 'Clean a CSV', nameBn: 'CSV পরিষ্কার করুন', nameHi: 'CSV साफ़ करें',
+    desc: 'Drop duplicate and empty rows, trim spaces, and see the count.',
+    descBn: 'ডুপ্লিকেট ও ফাঁকা সারি বাদ দিন, স্পেস ঠিক করুন।',
+    descHi: 'डुप्लिकेट और खाली पंक्तियाँ हटाएँ, स्पेस ठीक करें।',
+    accept: '.csv,.txt,text/csv,text/plain', multiple: false,
+    fields: [
+      { name: 'dedupe', label: 'Remove duplicate rows', type: 'check', value: true },
+      { name: 'dropEmpty', label: 'Remove empty rows', type: 'check', value: true },
+      { name: 'trim', label: 'Trim spaces', type: 'check', value: true },
+    ],
+    async run({ files, opts }) {
+      const text = await files[0].text();
+      const r = E.cleanCsv(text, { dedupe: !!opts.dedupe, dropEmpty: !!opts.dropEmpty, trim: !!opts.trim });
+      const blob = E.toBlob(new TextEncoder().encode(r.text), 'text/csv');
+      return [out(E.baseName(files[0].name) + '-clean.csv', blob, r.before + ' rows in, ' + r.after + ' rows out · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'json-format', cat: 'data', name: 'Format JSON', nameBn: 'JSON সাজান', nameHi: 'JSON सुधारें',
+    desc: 'Pretty-print a JSON file, or squeeze it onto one line.',
+    descBn: 'JSON সুন্দরভাবে সাজান বা এক লাইনে ছোট করুন।',
+    descHi: 'JSON सुंदर ढंग से सजाएँ या एक लाइन में छोटा करें।',
+    accept: '.json,.txt,application/json,text/plain', multiple: false,
+    fields: [{ name: 'mode', label: 'Output', type: 'select', value: 'pretty', options: [{ v: 'pretty', label: 'Readable (indented)' }, { v: 'minify', label: 'One line (small)' }] }],
+    async run({ files, opts }) {
+      const text = await files[0].text();
+      const outText = E.jsonFormat(text, { mode: opts.mode });
+      const blob = E.toBlob(new TextEncoder().encode(outText), 'application/json');
+      return [out(E.baseName(files[0].name) + (opts.mode === 'minify' ? '-min.json' : '-pretty.json'), blob, 'valid JSON · ' + E.fmtKB(blob.size))];
+    },
+  },
+
+  /* ---------------- TEXT (B3) ---------------- */
+  {
+    slug: 'text-tools', cat: 'text', name: 'Fix text', nameBn: 'লেখা ঠিক করুন', nameHi: 'टेक्स्ट सुधारें',
+    desc: 'Change case, trim spaces, sort or de-duplicate lines, find and replace.',
+    descBn: 'বড়/ছোট হাতের অক্ষর, স্পেস, লাইন সাজানো, খোঁজা-বদলানো।',
+    descHi: 'छोटे/बड़े अक्षर, स्पेस, पंक्तियाँ क्रम में, खोजें-बदलें।',
+    accept: '.txt,.csv,.md,.json,text/plain,text/csv', multiple: false,
+    fields: [
+      { name: 'mode', label: 'Change', type: 'select', value: 'clean', options: [{ v: 'clean', label: 'Tidy spaces and blank lines' }, { v: 'upper', label: 'UPPER CASE' }, { v: 'lower', label: 'lower case' }, { v: 'title', label: 'Title Case' }, { v: 'none', label: 'No case change' }] },
+      { name: 'find', label: 'Find', type: 'text' },
+      { name: 'replace', label: 'Replace with', type: 'text' },
+      { name: 'sortLines', label: 'Sort lines A to Z', type: 'check' },
+      { name: 'dedupeLines', label: 'Remove repeated lines', type: 'check' },
+    ],
+    async run({ files, opts }) {
+      const text = await files[0].text();
+      const outText = E.transformText(text, { mode: opts.mode, find: opts.find, replace: opts.replace, sortLines: !!opts.sortLines, dedupeLines: !!opts.dedupeLines });
+      const blob = E.toBlob(new TextEncoder().encode(outText), 'text/plain');
+      return [out(E.baseName(files[0].name) + '-fixed.txt', blob, outText.length + ' characters · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'word-count', cat: 'text', name: 'Count words', nameBn: 'শব্দ গুনুন', nameHi: 'शब्द गिनें',
+    desc: 'Words, characters, sentences and reading time for any text file.',
+    descBn: 'শব্দ, অক্ষর, বাক্য আর পড়ার সময়।',
+    descHi: 'शब्द, अक्षर, वाक्य और पढ़ने का समय।',
+    accept: '.txt,.csv,.md,text/plain,text/csv', multiple: true,
+    fields: [],
+    async run({ files }) {
+      const lines = [];
+      for (const f of files) {
+        const st = E.textStats(await f.text());
+        lines.push(f.name + ': ' + st.words + ' words, ' + st.chars + ' characters, ' + st.sentences + ' sentences, ' + st.lines + ' lines, about ' + st.readMinutes + ' min to read');
+      }
+      const text = lines.join('\n') + '\n';
+      return [out('word-count.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), lines.length + ' file(s)')];
+    },
+  },
+  /* ---------------- EVERYDAY (B4) ---------------- */
+  {
+    slug: 'password', cat: 'utilities', name: 'Make a password', nameBn: 'পাসওয়ার্ড বানান', nameHi: 'पासवर्ड बनाएँ',
+    desc: 'A random password made in this browser. Nothing is sent anywhere.',
+    descBn: 'এই ব্রাউজারেই তৈরি হয়, কোথাও যায় না।',
+    descHi: 'इसी ब्राउज़र में बनता है, कहीं नहीं जाता।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'length', label: 'Length', type: 'number', value: 16 },
+      { name: 'symbols', label: 'Include symbols', type: 'check', value: true },
+      { name: 'digits', label: 'Include numbers', type: 'check', value: true },
+      { name: 'upper', label: 'Include capitals', type: 'check', value: true },
+      { name: 'avoidAmbiguous', label: 'Avoid look-alike characters', type: 'check', value: true },
+    ],
+    async run({ opts }) {
+      const pw = E.passwordGen({ length: +opts.length, symbols: !!opts.symbols, digits: !!opts.digits, upper: !!opts.upper, avoidAmbiguous: !!opts.avoidAmbiguous });
+      const blob = E.toBlob(new TextEncoder().encode(pw + '\n'), 'text/plain');
+      return [out('password.txt', blob, pw.length + ' characters')];
+    },
+  },
+  {
+    slug: 'unit-convert', cat: 'utilities', name: 'Convert units', nameBn: 'একক বদলান', nameHi: 'इकाई बदलें',
+    desc: 'Length, weight and temperature, in either direction. Units: m, cm, mm, km, inch, ft, mile, kg, g, mg, tonne, oz, lb, C, F, K.',
+    descBn: 'দৈর্ঘ্য, ওজন আর তাপমাত্রা, দুই দিকেই।',
+    descHi: 'लंबाई, वज़न और तापमान, दोनों तरफ़।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'family', label: 'What', type: 'select', value: 'length', options: [{ v: 'length', label: 'Length' }, { v: 'mass', label: 'Weight' }, { v: 'temperature', label: 'Temperature' }] },
+      { name: 'value', label: 'Value', type: 'number', value: 1 },
+      { name: 'from', label: 'From unit', type: 'text', value: 'm' },
+      { name: 'to', label: 'To unit', type: 'text', value: 'ft' },
+    ],
+    async run({ opts }) {
+      const v = E.convertUnit({ family: opts.family, value: opts.value, from: String(opts.from).trim(), to: String(opts.to).trim() });
+      const line = opts.value + ' ' + opts.from + ' = ' + (Math.round(v * 10000) / 10000) + ' ' + opts.to + '\n';
+      return [out('conversion.txt', E.toBlob(new TextEncoder().encode(line), 'text/plain'), line.trim())];
+    },
+  },
+  {
+    slug: 'date-diff', cat: 'utilities', name: 'Days between dates', nameBn: 'দুই তারিখের ফারাক', nameHi: 'तारीखों का अंतर',
+    desc: 'Days, weeks, months and working days between two dates.',
+    descBn: 'দুই তারিখের মধ্যে দিন, সপ্তাহ, মাস আর কাজের দিন।',
+    descHi: 'दो तारीखों के बीच दिन, हफ़्ते, महीने और काम के दिन।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'from', label: 'From (YYYY-MM-DD)', type: 'text', value: '2026-01-01' },
+      { name: 'to', label: 'To (YYYY-MM-DD)', type: 'text', value: '2026-12-31' },
+    ],
+    async run({ opts }) {
+      const d = E.dateDiff(opts.from, opts.to);
+      const text = opts.from + ' to ' + opts.to + '\n' + d.days + ' days, ' + d.weeks + ' weeks, about ' + d.months + ' months, ' + d.businessDays + ' working days\n';
+      return [out('date-difference.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), d.days + ' days, ' + d.businessDays + ' working days')];
+    },
+  },
+
+  /* ---------------- DEVELOPER (B4) ---------------- */
+  {
+    slug: 'uuid', cat: 'dev', name: 'Make UUIDs', nameBn: 'UUID বানান', nameHi: 'UUID बनाएँ',
+    desc: 'Random v4 identifiers, one per line.',
+    descBn: 'র‍্যান্ডম v4 আইডি, প্রতি লাইনে একটা।',
+    descHi: 'रैंडम v4 आईडी, हर लाइन में एक।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [{ name: 'n', label: 'How many', type: 'number', value: 5 }],
+    async run({ opts }) {
+      const list = E.uuid4(Math.min(200, Math.max(1, +opts.n || 1)));
+      const blob = E.toBlob(new TextEncoder().encode(list.join('\n') + '\n'), 'text/plain');
+      return [out('uuids.txt', blob, list.length + ' UUIDs, first: ' + list[0])];
+    },
+  },
+  {
+    slug: 'hash-text', cat: 'dev', name: 'Hash text', nameBn: 'টেক্সট হ্যাশ', nameHi: 'टेक्स्ट हैश',
+    desc: 'SHA-1, SHA-256 or SHA-512 fingerprint of some text.',
+    descBn: 'লেখার SHA-1, SHA-256 বা SHA-512।',
+    descHi: 'टेक्स्ट का SHA-1, SHA-256 या SHA-512।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Text to hash',
+    fields: [{ name: 'algo', label: 'Hash', type: 'select', value: 'SHA-256', options: [{ v: 'SHA-1', label: 'SHA-1' }, { v: 'SHA-256', label: 'SHA-256' }, { v: 'SHA-512', label: 'SHA-512' }] }],
+    async run({ opts }) {
+      const hex = await E.hashText(opts.text || '', opts.algo);
+      const blob = E.toBlob(new TextEncoder().encode(hex + '\n'), 'text/plain');
+      return [out(opts.algo.toLowerCase().replace('-', '') + '.txt', blob, hex.slice(0, 24) + '...')];
+    },
+  },
+  {
+    slug: 'base64', cat: 'dev', name: 'Base64', nameBn: 'Base64', nameHi: 'Base64',
+    desc: 'Encode text to Base64, or decode it back.',
+    descBn: 'লেখাকে Base64 করুন বা ফেরত আনুন।',
+    descHi: 'टेक्स्ट को Base64 करें या वापस लाएँ।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Text',
+    fields: [{ name: 'dir', label: 'Direction', type: 'select', value: 'encode', options: [{ v: 'encode', label: 'Text to Base64' }, { v: 'decode', label: 'Base64 to text' }] }],
+    async run({ opts }) {
+      const res = opts.dir === 'encode' ? E.b64Encode(opts.text || '') : E.b64Decode(opts.text || '');
+      const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
+      return [out(opts.dir === 'encode' ? 'encoded.txt' : 'decoded.txt', blob, res.slice(0, 40) + (res.length > 40 ? '...' : ''))];
+    },
+  },
+  {
+    slug: 'url-codec', cat: 'dev', name: 'Encode a link', nameBn: 'লিংক এনকোড', nameHi: 'लिंक एनकोड',
+    desc: 'Percent-encode text for a URL, or decode it back.',
+    descBn: 'URL-এর জন্য লেখা এনকোড বা ডিকোড করুন।',
+    descHi: 'URL के लिए टेक्स्ट एनकोड या डिकोड करें।',
+    accept: '', multiple: false, noFiles: true, textInput: 'Text or link',
+    fields: [{ name: 'dir', label: 'Direction', type: 'select', value: 'encode', options: [{ v: 'encode', label: 'Encode' }, { v: 'decode', label: 'Decode' }] }],
+    async run({ opts }) {
+      const res = opts.dir === 'encode' ? encodeURIComponent(opts.text || '') : decodeURIComponent(opts.text || '');
+      const blob = E.toBlob(new TextEncoder().encode(res), 'text/plain');
+      return [out('url-text.txt', blob, res.slice(0, 60))];
+    },
+  },
+
+  /* ---------------- DESIGN (B4) ---------------- */
+  {
+    slug: 'color-info', cat: 'design', name: 'Colour values', nameBn: 'রঙের মান', nameHi: 'रंग के मान',
+    desc: 'Pick a colour and get HEX, RGB and HSL, plus a swatch image.',
+    descBn: 'রঙ বাছুন, HEX, RGB, HSL আর স্ব্যাচ পান।',
+    descHi: 'रंग चुनें, HEX, RGB, HSL और स्वैच पाएँ।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [{ name: 'color', label: 'Colour', type: 'color', value: '#087f70' }],
+    async run({ opts }) {
+      const c = E.colorReport(opts.color || '#087f70');
+      const text = c.hex + '\nRGB: ' + c.rgb.r + ', ' + c.rgb.g + ', ' + c.rgb.b + '\nHSL: ' + c.hsl.h + 'deg, ' + c.hsl.s + '%, ' + c.hsl.l + '%\n';
+      const sw = E.canvas(600, 300, c.hex);
+      const png = await E.canvasToBlob(sw, 'image/png');
+      return [
+        out('colour.png', png, c.hex),
+        out('colour.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), 'HEX, RGB and HSL'),
+      ];
+    },
+  },
+  {
+    slug: 'css-gradient', cat: 'design', name: 'Gradient', nameBn: 'গ্রেডিয়েন্ট', nameHi: 'ग्रेडिएंट',
+    desc: 'Two colours into CSS you can paste, with a preview image.',
+    descBn: 'দুই রঙ থেকে CSS আর প্রিভিউ ছবি।',
+    descHi: 'दो रंगों से CSS और प्रीव्यू तस्वीर।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'from', label: 'From', type: 'color', value: '#087f70' },
+      { name: 'to', label: 'To', type: 'color', value: '#f5b942' },
+      { name: 'angle', label: 'Angle', type: 'number', value: 135 },
+      { name: 'type', label: 'Type', type: 'select', value: 'linear', options: [{ v: 'linear', label: 'Linear' }, { v: 'radial', label: 'Radial' }] },
+    ],
+    async run({ opts }) {
+      const css = E.cssGradient({ from: opts.from, to: opts.to, angle: +opts.angle, type: opts.type });
+      const c = E.canvas(600, 300), ctx = c.getContext('2d');
+      const g = opts.type === 'radial'
+        ? ctx.createRadialGradient(300, 150, 10, 300, 150, 340)
+        : (() => { const a = (+opts.angle || 0) * Math.PI / 180; const dx = Math.cos(a) * 300, dy = Math.sin(a) * 150; return ctx.createLinearGradient(300 - dx, 150 - dy, 300 + dx, 150 + dy); })();
+      g.addColorStop(0, opts.from); g.addColorStop(1, opts.to);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 300);
+      const png = await E.canvasToBlob(c, 'image/png');
+      return [
+        out('gradient.png', png, opts.from + ' to ' + opts.to),
+        out('gradient.css', E.toBlob(new TextEncoder().encode(css + '\n'), 'text/css'), css),
+      ];
+    },
+  },
+
+  /* ---------------- BUSINESS (B4) ---------------- */
+  {
+    slug: 'loan-emi', cat: 'business', name: 'Loan EMI', nameBn: 'লোনের EMI', nameHi: 'लोन की EMI',
+    desc: 'Monthly payment, total payment and total interest.',
+    descBn: 'মাসিক কিস্তি, মোট দেওয়া আর মোট সুদ।',
+    descHi: 'महीने की किस्त, कुल भुगतान और कुल ब्याज।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'principal', label: 'Loan amount', type: 'number', value: 200000 },
+      { name: 'rate', label: 'Yearly interest %', type: 'number', value: 11 },
+      { name: 'months', label: 'Months', type: 'number', value: 24 },
+    ],
+    async run({ opts }) {
+      const r = E.emi({ principal: opts.principal, rate: opts.rate, months: opts.months });
+      const text = 'Loan ' + opts.principal + ' at ' + opts.rate + '% for ' + opts.months + ' months\nEMI: ' + r.emi + '\nTotal paid: ' + r.total + '\nTotal interest: ' + r.interest + '\n';
+      return [out('emi.txt', E.toBlob(new TextEncoder().encode(text), 'text/plain'), 'EMI ' + r.emi + ', interest ' + r.interest)];
+    },
+  },
+  {
+    slug: 'utm-builder', cat: 'business', name: 'Campaign link', nameBn: 'ক্যাম্পেইন লিংক', nameHi: 'कैंपेन लिंक',
+    desc: 'Add tracking tags to a link so you can see what brought visitors.',
+    descBn: 'লিংকে ট্র্যাকিং ট্যাগ লাগান।',
+    descHi: 'लिंक पर ट्रैकिंग टैग लगाएँ।',
+    accept: '', multiple: false, noFiles: true,
+    fields: [
+      { name: 'url', label: 'Your link', type: 'text', placeholder: 'https://example.com/page' },
+      { name: 'source', label: 'Source (e.g. whatsapp)', type: 'text', value: 'whatsapp' },
+      { name: 'medium', label: 'Medium (e.g. social)', type: 'text', value: 'social' },
+      { name: 'campaign', label: 'Campaign name', type: 'text' },
+    ],
+    async run({ opts }) {
+      const link = E.utmLink({ url: opts.url, source: opts.source, medium: opts.medium, campaign: opts.campaign });
+      return [out('campaign-link.txt', E.toBlob(new TextEncoder().encode(link + '\n'), 'text/plain'), link.slice(0, 70))];
+    },
+  },
+  /* ---------------- MEDIA (B5) ---------------- */
+  {
+    slug: 'video-frames', cat: 'media', name: 'Photos from a video', nameBn: 'ভিডিও থেকে ছবি', nameHi: 'वीडियो से तस्वीरें',
+    desc: 'Grab still frames spread across a video and download them as a ZIP.',
+    descBn: 'ভিডিও থেকে কয়েকটা ফ্রেম ছবি নিন, ZIP-এ নামান।',
+    descHi: 'वीडियो से कुछ फ़्रेम तस्वीरें निकालें, ZIP में डाउनलोड करें।',
+    accept: 'video/*', multiple: false,
+    fields: [
+      { name: 'count', label: 'How many frames', type: 'number', value: 6 },
+      { name: 'format', label: 'Save as', type: 'select', value: 'image/jpeg', options: [{ v: 'image/jpeg', label: 'JPG' }, { v: 'image/png', label: 'PNG' }] },
+    ],
+    warn: 'The browser can only read video formats it can play (MP4/H.264, WebM). Other files are refused rather than guessed at.',
+    async run({ files, opts, log }) {
+      const r = await E.videoFrames(files[0], { count: +opts.count, format: opts.format, onStep: (i, n) => log('Frame ' + i + ' of ' + n) });
+      const res = r.frames.map((f) => out(f.name, f.blob, 'at ' + f.at.toFixed(1) + 's · ' + E.fmtKB(f.blob.size)));
+      const entries = [];
+      for (const f of r.frames) entries.push({ name: f.name, bytes: await E.toBytes(f.blob) });
+      const zip = E.zipFiles(entries);
+      res.push(out('frames.zip', E.toBlob(zip, 'application/zip'), r.frames.length + ' frames · ' + r.width + '×' + r.height + ' · ' + E.fmtKB(zip.length)));
+      return res;
+    },
+  },
+  {
+    slug: 'audio-waveform', cat: 'media', name: 'Sound picture', nameBn: 'শব্দের ছবি', nameHi: 'आवाज़ की तस्वीर',
+    desc: 'A waveform image of any audio file, for a video thumbnail or a check.',
+    descBn: 'অডিও ফাইলের ওয়েভফর্ম ছবি।',
+    descHi: 'ऑडियो फ़ाइल की वेवफ़ॉर्म तस्वीर।',
+    accept: 'audio/*,video/*', multiple: false,
+    fields: [{ name: 'color', label: 'Wave colour', type: 'color', value: '#087f70' }],
+    async run({ files, opts }) {
+      const audio = await E.decodeAudioFile(files[0]);
+      const c = E.audioWaveform(audio, { color: opts.color });
+      const png = await E.canvasToBlob(c, 'image/png');
+      const secs = Math.round(audio.duration * 10) / 10;
+      return [out(E.baseName(files[0].name) + '-wave.png', png, secs + 's · ' + audio.numberOfChannels + ' channel(s) · ' + E.fmtKB(png.size))];
+    },
+  },
+  {
+    slug: 'audio-clip', cat: 'media', name: 'Cut or convert audio', nameBn: 'অডিও কাটুন বা বদলান', nameHi: 'ऑडियो काटें या बदलें',
+    desc: 'Take a section of an audio or video file and save it as a WAV.',
+    descBn: 'অডিও বা ভিডিওর একটা অংশ WAV-এ সেভ করুন।',
+    descHi: 'ऑडियो या वीडियो का एक हिस्सा WAV में सेव करें।',
+    accept: 'audio/*,video/*', multiple: false,
+    fields: [
+      { name: 'start', label: 'Start (seconds)', type: 'number', value: 0 },
+      { name: 'end', label: 'End (seconds, blank = to the end)', type: 'number' },
+    ],
+    warn: 'Output is WAV (uncompressed, large). MP3 encoding needs a paid or very heavy library, so it is left out on purpose.',
+    async run({ files, opts }) {
+      const audio = await E.decodeAudioFile(files[0]);
+      const end = opts.end === '' || opts.end == null ? null : +opts.end;
+      const clip = E.sliceAudio(audio, { start: +opts.start || 0, end });
+      const wav = E.audioToWav(clip);
+      return [out(E.baseName(files[0].name) + '-clip.wav', E.toBlob(wav, 'audio/wav'), clip.duration.toFixed(1) + 's · ' + E.fmtKB(wav.length))];
+    },
+  },
+];
+
+export const toolBySlug = (s) => tools.find((t) => t.slug === s) || null;

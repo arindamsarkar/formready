@@ -1,0 +1,447 @@
+import { tools, cats, toolBySlug } from './registry.js';
+import { presets } from './presets.js';
+import * as E from './engine.js';
+
+const UI = {
+  en: { tagline: 'Free browser tools. Files never leave your device.', allTools: 'All tools', pick: 'Choose files', drop: 'Drop files here', or: 'or drag them in',
+    run: 'Run', running: 'Working…', results: 'Results', download: 'Download', downloadAll: 'Download all as ZIP', remove: 'Remove', clear: 'Clear',
+    noFiles: 'Add a file first.', addFirst: 'Add your files above to start.', privacy: 'Files are processed in this browser. Nothing is uploaded.',
+    notice: 'Official notice', openNotice: 'Open notice', verified: 'Checked', back: 'Back to FormReady', crop: 'Drag a box on the photo to choose the crop.',
+    cropNone: 'No crop selected yet - the whole photo will be used.', size: 'Size', warn: 'Note', how: 'How it works',
+    redactHint: 'Drag a box over what you want to hide.' },
+  bn: { tagline: 'ফ্রি ব্রাউজার টুল। ফাইল ডিভাইস ছাড়ে না।', allTools: 'সব টুল', pick: 'ফাইল বাছুন', drop: 'এখানে ফাইল ছাড়ুন', or: 'বা টেনে এনে ছাড়ুন',
+    run: 'চালান', running: 'কাজ চলছে…', results: 'ফলাফল', download: 'ডাউনলোড', downloadAll: 'সব ZIP-এ ডাউনলোড', remove: 'সরান', clear: 'সব সরান',
+    noFiles: 'আগে একটা ফাইল দিন।', addFirst: 'শুরু করতে উপরে ফাইল দিন।', privacy: 'ফাইল এই ব্রাউজারেই প্রসেস হয়। কিছুই আপলোড হয় না।',
+    notice: 'সরকারি বিজ্ঞপ্তি', openNotice: 'বিজ্ঞপ্তি খুলুন', verified: 'যাচাই', back: 'FormReady-তে ফিরুন', crop: 'ছবির উপর বক্স টেনে ক্রপ বাছুন।',
+    cropNone: 'কোনো ক্রপ বাছা হয়নি - পুরো ছবি নেওয়া হবে।', size: 'সাইজ', warn: 'খেয়াল রাখুন', how: 'কীভাবে কাজ করে',
+    redactHint: 'যেটা ঢাকতে চান তার উপর বক্স টানুন।' },
+  hi: { tagline: 'फ्री ब्राउज़र टूल। फ़ाइल डिवाइस से बाहर नहीं जाती।', allTools: 'सारे टूल', pick: 'फ़ाइल चुनें', drop: 'यहाँ फ़ाइल छोड़ें', or: 'या खींचकर छोड़ें',
+    run: 'चलाएँ', running: 'काम चल रहा है…', results: 'नतीजे', download: 'डाउनलोड', downloadAll: 'सब ZIP में डाउनलोड', remove: 'हटाएँ', clear: 'सब हटाएँ',
+    noFiles: 'पहले फ़ाइल दें।', addFirst: 'शुरू करने के लिए ऊपर फ़ाइल दें।', privacy: 'फ़ाइल इसी ब्राउज़र में बनती है। कुछ अपलोड नहीं होता।',
+    notice: 'सरकारी सूचना', openNotice: 'सूचना खोलें', verified: 'जाँचा', back: 'FormReady पर वापस', crop: 'तस्वीर पर बॉक्स खींचकर क्रॉप चुनें।',
+    cropNone: 'कोई क्रॉप नहीं चुना - पूरी तस्वीर लगेगी।', size: 'साइज़', warn: 'ध्यान दें', how: 'यह कैसे काम करता है',
+    redactHint: 'जो छिपाना है उस पर बॉक्स खींचें।' },
+};
+let lang = new URLSearchParams(location.search).get('lang') || localStorage.getItem('fr-lang') || 'en';
+if (['en', 'bn', 'hi'].includes(new URLSearchParams(location.search).get('lang'))) localStorage.setItem('fr-lang', new URLSearchParams(location.search).get('lang'));
+const t = (k) => (UI[lang] && UI[lang][k]) || UI.en[k];
+
+const state = { files: [], slots: {}, cropRect: null, results: [], tool: null, busy: false };
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const localName = (tool) => (lang === 'bn' && tool.nameBn) || (lang === 'hi' && tool.nameHi) || tool.name;
+const localDesc = (tool) => (lang === 'bn' && tool.descBn) || (lang === 'hi' && tool.descHi) || tool.desc;
+
+function currentSlug() {
+  const q = new URLSearchParams(location.search).get('tool');
+  if (q) return q;
+  const m = location.pathname.match(/([a-z0-9-]+)\.html$/);
+  if (m && m[1] !== 'index' && m[1] !== 'selftest') return m[1];
+  return window.__TOOL_SLUG__ || '';
+}
+
+function sidebar() {
+  const nav = $('#nav'); nav.innerHTML = '';
+  let tg = document.getElementById('navtoggle');
+  if (!tg) {
+    tg = el('button', null, t('allTools') + ' \u25be');
+    tg.id = 'navtoggle';
+    tg.setAttribute('aria-expanded', 'false');
+    tg.onclick = () => {
+      const open = nav.classList.toggle('open');
+      tg.setAttribute('aria-expanded', String(open));
+    };
+    nav.parentNode.insertBefore(tg, nav);
+  }
+  const all = el('a', 'navlink' + (currentSlug() ? '' : ' active'), t('allTools'));
+  all.href = 'index.html';
+  nav.append(all);
+  for (const c of cats) {
+    nav.append(el('div', 'navcat', (lang === 'bn' && c.nameBn) || (lang === 'hi' && c.nameHi) || c.name));
+    for (const tool of tools.filter((x) => x.cat === c.id)) {
+      const a = el('a', 'navlink' + (currentSlug() === tool.slug ? ' active' : ''), localName(tool));
+      a.href = tool.slug + '.html';
+      a.onclick = (e) => { e.preventDefault(); go(tool.slug); };
+      nav.append(a);
+    }
+  }
+}
+
+function go(slug) {
+  history.pushState({}, '', slug ? slug + '.html' : 'index.html');
+  state.files = []; state.slots = {}; state.cropRect = null; state.results = [];
+  render();
+}
+
+function suggestFor(file) {
+  const n = (file.name || '').toLowerCase(), ty = file.type || '';
+  if (ty === 'application/pdf' || n.endsWith('.pdf')) return ['compress-pdf', 'merge-pdf', 'split-pdf', 'pdf-to-jpg', 'pdf-to-text', 'organize-pdf', 'remove-metadata', 'watermark-pdf'];
+  if (ty.startsWith('image/')) return ['compress-image', 'resize-image', 'crop-image', 'convert-image', 'exam-presets', 'images-to-pdf', 'redact-image', 'file-inspector'];
+  if (ty.startsWith('video/')) return ['video-frames', 'audio-clip', 'audio-waveform'];
+  if (ty.startsWith('audio/')) return ['audio-waveform', 'audio-clip'];
+  if (n.endsWith('.zip')) return ['unzip', 'file-inspector'];
+  if (n.endsWith('.csv')) return ['csv-clean', 'csv-json', 'file-inspector'];
+  if (n.endsWith('.json')) return ['json-format', 'csv-json', 'file-inspector'];
+  if (n.endsWith('.txt') || n.endsWith('.md')) return ['text-tools', 'word-count', 'file-inspector'];
+  return ['file-inspector', 'zip-files', 'rename-files'];
+}
+
+function hub() {
+  const main = $('#main'); main.innerHTML = '';
+  const intro = el('div', 'hubintro');
+  intro.append(el('h1', null, 'Free file tools'), el('p', null, t('tagline')));
+  main.append(intro);
+  const pick = el('div', 'drop suggestdrop');
+  pick.append(el('p', 'muted', 'Drop any file here and I will suggest the tools that fit.'));
+  const btn = el('button', 'primary', t('pick'));
+  const input = el('input'); input.type = 'file'; input.hidden = true;
+  btn.onclick = () => input.click();
+  const outBox = el('div', 'suggest');
+  const show = (file) => {
+    outBox.innerHTML = '';
+    if (!file) return;
+    outBox.append(el('strong', null, file.name));
+    const grid = el('div', 'suggestgrid');
+    for (const slug of suggestFor(file)) {
+      const tool = toolBySlug(slug); if (!tool) continue;
+      const a = el('a', 'suggestlink', localName(tool));
+      a.href = slug + '.html';
+      a.onclick = (e) => { e.preventDefault(); go(slug); };
+      grid.append(a);
+    }
+    outBox.append(grid);
+  };
+  input.onchange = () => show(input.files[0]);
+  pick.ondragover = (e) => { e.preventDefault(); pick.classList.add('over'); };
+  pick.ondragleave = () => pick.classList.remove('over');
+  pick.ondrop = (e) => { e.preventDefault(); pick.classList.remove('over'); show(e.dataTransfer.files[0]); };
+  pick.append(btn, input);
+  main.append(pick, outBox);
+  for (const c of cats) {
+    const sec = el('section', 'hubsec');
+    sec.append(el('h2', null, (lang === 'bn' && c.nameBn) || (lang === 'hi' && c.nameHi) || c.name));
+    const grid = el('div', 'grid');
+    for (const tool of tools.filter((x) => x.cat === c.id)) {
+      const card = el('a', 'card');
+      card.href = tool.slug + '.html';
+      card.onclick = (e) => { e.preventDefault(); go(tool.slug); };
+      card.append(el('h3', null, localName(tool)), el('p', null, localDesc(tool)));
+      grid.append(card);
+    }
+    sec.append(grid); main.append(sec);
+  }
+  main.append(privacyBox());
+}
+
+function fileRow(f, i) {
+  const row = el('div', 'filerow');
+  row.append(el('span', 'fname', f.name), el('span', 'fsize', E.fmtKB(f.size)));
+  const rm = el('button', 'linkbtn', t('remove'));
+  rm.onclick = () => { state.files.splice(i, 1); render(); };
+  row.append(rm);
+  return row;
+}
+
+function presetInfo(tool) {
+  const sel = document.querySelector('[name=preset]');
+  const box = document.querySelector('#presetinfo'); if (!sel || !box) return;
+  const p = presets.find((x) => x.id === sel.value);
+  box.innerHTML = '';
+  if (!p) return;
+  box.append(el('strong', null, p.exam + ' · ' + p.minKB + '–' + p.maxKB + ' KB ' + (p.kind === 'signature' ? 'signature' : p.kind === 'photo' ? 'photo' : '')));
+  box.append(el('p', null, p.notice));
+  if (p.url) { const a = el('a', null, t('openNotice') + ' ↗'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; box.append(a); }
+  box.append(el('p', 'muted', p.note));
+  if (p.verified) box.append(el('p', 'fine', t('verified') + ': ' + p.verified));
+  const custom = p.id === 'custom';
+  for (const n of ['minKB', 'maxKB']) {
+    const inp = document.querySelector('[name=' + n + ']');
+    if (inp) { const row = inp.closest('.field'); if (row) row.style.display = custom ? '' : 'none'; }
+  }
+  if (!custom) {
+    const maxInp = document.querySelector('[name=maxKB]'), minInp = document.querySelector('[name=minKB]');
+    if (maxInp) maxInp.value = p.maxKB;
+    if (minInp) minInp.value = p.minKB || '';
+  }
+}
+
+function mountCrop(container) {
+  const wrap = el('div', 'cropwrap');
+  const hint = el('p', 'muted', t('crop'));
+  const stage = el('div', 'cropstage');
+  const canvas = el('canvas'); canvas.className = 'cropcanvas';
+  const box = el('div', 'cropbox'); box.hidden = true;
+  stage.append(canvas, box);
+  wrap.append(hint, stage);
+  container.append(wrap);
+  const f = state.files[0];
+  if (!f) { hint.textContent = t('addFirst'); return; }
+  const img = new Image();
+  img.onload = () => {
+    const maxW = Math.min(520, stage.clientWidth || 520);
+    const scale = Math.min(1, maxW / img.naturalWidth);
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    let start = null;
+    const toLocal = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) }; };
+    stage.onpointerdown = (e) => { start = toLocal(e); stage.setPointerCapture(e.pointerId); };
+    stage.onpointermove = (e) => {
+      if (!start) return;
+      const p = toLocal(e);
+      const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y);
+      const w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+      box.hidden = false;
+      Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+      state.cropRect = { x: Math.round(x / scale), y: Math.round(y / scale), w: Math.round(w / scale), h: Math.round(h / scale) };
+      hint.textContent = state.cropRect.w + ' × ' + state.cropRect.h + ' px';
+    };
+    stage.onpointerup = () => { start = null; if (state.cropRect && state.cropRect.w < 4) state.cropRect = null; };
+  };
+  img.src = URL.createObjectURL(f);
+}
+
+function mountRedact(container) {
+  const wrap = el('div', 'cropwrap');
+  const hint = el('p', 'muted', t('redactHint'));
+  const stage = el('div', 'cropstage');
+  const canvas = el('canvas'); canvas.className = 'cropcanvas';
+  const layer = el('div', 'cropstage'); layer.style.position = 'absolute'; layer.style.inset = '0'; layer.style.pointerEvents = 'none';
+  stage.append(canvas, layer);
+  const clear = el('button', 'secondary', t('clear'));
+  clear.onclick = () => { state.boxes = []; layer.innerHTML = ''; hint.textContent = t('redactHint'); };
+  wrap.append(hint, stage, clear);
+  container.append(wrap);
+  state.boxes = state.boxes || [];
+  const f = state.files[0];
+  if (!f) { hint.textContent = t('addFirst'); return; }
+  const img = new Image();
+  img.onload = () => {
+    const maxW = Math.min(520, stage.clientWidth || 520);
+    const scale = Math.min(1, maxW / img.naturalWidth);
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const b of state.boxes) {
+      const d = el('div', 'cropbox');
+      Object.assign(d.style, { left: b.x * scale + 'px', top: b.y * scale + 'px', width: b.w * scale + 'px', height: b.h * scale + 'px', background: 'rgba(0,0,0,.75)', borderColor: '#000' });
+      layer.append(d);
+    }
+    if (state.boxes.length) hint.textContent = state.boxes.length + ' box(es) hidden';
+    let start = null, live = null;
+    const toLocal = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) }; };
+    stage.onpointerdown = (e) => { start = toLocal(e); live = el('div', 'cropbox'); live.style.background = 'rgba(0,0,0,.75)'; live.style.borderColor = '#000'; layer.append(live); };
+    stage.onpointermove = (e) => {
+      if (!start || !live) return;
+      const p = toLocal(e);
+      const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y);
+      const w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+      Object.assign(live.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    };
+    stage.onpointerup = (e) => {
+      if (!start || !live) return;
+      const p = toLocal(e);
+      const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y);
+      const w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+      start = null;
+      if (w < 4 || h < 4) { live.remove(); live = null; return; }
+      state.boxes.push({ x: Math.round(x / scale), y: Math.round(y / scale), w: Math.round(w / scale), h: Math.round(h / scale) });
+      live = null;
+      hint.textContent = state.boxes.length + ' box(es) hidden';
+    };
+  };
+  img.src = URL.createObjectURL(f);
+}
+
+function privacyBox() { const p = el('div', 'privacybar'); p.append(el('span', null, '◈ ' + t('privacy'))); return p; }
+
+function render() {
+  sidebar();
+  const tool = toolBySlug(currentSlug());
+  state.tool = tool;
+  if (!tool) { hub(); document.title = 'FormReady tools'; return; }
+  document.title = localName(tool) + ' · FormReady';
+  const main = $('#main'); main.innerHTML = '';
+
+  const head = el('div', 'toolhead');
+  head.append(el('h1', null, localName(tool)), el('p', 'muted', localDesc(tool)));
+  if (tool.warn) head.append(el('p', 'warn', '⚠ ' + tool.warn));
+  main.append(head);
+
+  const panel = el('div', 'panel');
+  if (tool.slots) {
+    for (const s of tool.slots) {
+      const box = el('div', 'slot');
+      box.append(el('label', null, s.label));
+      const input = el('input'); input.type = 'file'; input.accept = tool.accept;
+      const label = el('span', 'fine', state.slots[s.id] ? state.slots[s.id].name : '');
+      input.onchange = () => { state.slots[s.id] = input.files[0]; label.textContent = input.files[0] ? input.files[0].name : ''; };
+      box.append(input, label);
+      panel.append(box);
+    }
+  }
+  if (!tool.noFiles && (!tool.slots || tool.alsoFiles)) {
+    const drop = el('div', 'drop');
+    drop.append(el('div', 'dropicon', '↥'), el('p', null, t('drop') + ' - ' + t('or')));
+    const btn = el('button', 'primary', t('pick'));
+    const input = el('input'); input.type = 'file'; input.accept = tool.fileAccept || tool.accept; input.multiple = tool.multiple !== false; input.hidden = true;
+    btn.onclick = () => input.click();
+    input.onchange = () => { state.files = input.multiple ? [...state.files, ...input.files] : [input.files[0]]; state.cropRect = null; render(); };
+    drop.append(btn, input);
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); const list = [...e.dataTransfer.files]; state.files = input.multiple ? [...state.files, ...list] : [list[0]]; state.cropRect = null; render(); };
+    panel.append(drop);
+    const list = el('div'); list.id = 'filelist';
+    if (state.files.length) state.files.forEach((f, i) => list.append(fileRow(f, i)));
+    else list.append(el('p', 'muted', t('addFirst')));
+    panel.append(list);
+  }
+
+  if (tool.textInput) {
+    const box = el('label', 'field widefield');
+    box.append(el('span', null, tool.textInput === true ? 'Text' : tool.textInput));
+    const ta = el('textarea'); ta.name = 'text'; ta.rows = 6; ta.placeholder = tool.textPlaceholder || '';
+    box.append(ta);
+    panel.append(box);
+  }
+  if (tool.custom === 'crop') { const c = el('div'); panel.append(c); mountCrop(c); }
+  if (tool.custom === 'redact') { const c = el('div'); panel.append(c); mountRedact(c); }
+
+  if (tool.fields && tool.fields.length) {
+    const form = el('div', 'fields');
+    for (const f of tool.fields) {
+      const row = el('label', 'field');
+      row.append(el('span', null, f.label));
+      let input;
+      if (f.type === 'select') {
+        input = el('select'); input.name = f.name;
+        for (const o of f.options) { const op = el('option', null, o.label); op.value = o.v; if (o.v === f.value) op.selected = true; input.append(op); }
+        input.onchange = () => presetInfo(tool);
+      } else if (f.type === 'check') { input = el('input'); input.type = 'checkbox'; input.name = f.name; if (f.value) input.checked = true; }
+      else if (f.type === 'color') { input = el('input'); input.type = 'color'; input.name = f.name; input.value = f.value || '#ffffff'; }
+      else { input = el('input'); input.type = f.type === 'number' ? 'number' : 'text'; input.name = f.name; if (f.value != null) input.value = f.value; if (f.placeholder) input.placeholder = f.placeholder; }
+      row.append(input); form.append(row);
+    }
+    panel.append(form);
+    if (tool.fields.some((f) => f.name === 'preset')) { const info = el('div', 'presetinfo'); info.id = 'presetinfo'; panel.append(info); }
+  }
+
+  const run = el('button', 'primary wide', t('run'));
+  run.onclick = () => doRun(tool);
+  panel.append(run);
+  const status = el('p', 'status'); status.id = 'status'; panel.append(status);
+  const results = el('div', 'results'); results.id = 'results'; panel.append(results);
+  main.append(panel, privacyBox());
+  presetInfo(tool);
+}
+
+async function doRun(tool) {
+  if (state.busy) return;
+  const status = $('#status'), results = $('#results');
+  results.innerHTML = '';
+  if (tool.slots && !tool.alsoFiles) { if (!Object.keys(state.slots).length) { status.textContent = t('noFiles'); return; } }
+  else if (!tool.textInput && !state.files.length) { status.textContent = t('noFiles'); return; }
+  const opts = {};
+  for (const f of tool.fields || []) {
+    const input = document.querySelector('[name="' + f.name + '"]'); if (!input) continue;
+    opts[f.name] = f.type === 'check' ? input.checked : input.value;
+  }
+  if (tool.textInput) { const ta = document.querySelector('[name=text]'); opts.text = ta ? ta.value : ''; }
+  if (tool.custom === 'crop') opts.cropRect = state.cropRect;
+  if (tool.custom === 'redact') opts.boxes = state.boxes || [];
+  state.busy = true; status.textContent = t('running');
+  const log = (m) => { status.textContent = m; };
+  try {
+    const out = await tool.run({ files: state.files, slots: state.slots, opts, log });
+    status.textContent = '';
+    await showResults(out);
+  } catch (err) {
+    status.textContent = '✕ ' + (err && err.message ? err.message : String(err));
+  } finally { state.busy = false; }
+}
+
+async function thumb(blob) {
+  if (blob.type === 'application/pdf') {
+    try {
+      const { pages } = await E.renderPdfPages(new Uint8Array(await blob.arrayBuffer()), { scale: 0.6, pages: [1] });
+      const src = pages[0].canvas, c = el('canvas'); c.className = 'thumb';
+      c.width = 120; c.height = Math.round((src.height / src.width) * 120);
+      c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+      return c;
+    } catch { return el('div', 'thumb icon', 'PDF'); }
+  }
+  if (blob.type.startsWith('image/')) {
+    const img = new Image(); img.className = 'thumb'; img.src = URL.createObjectURL(blob);
+    await new Promise((r) => { img.onload = r; img.onerror = r; });
+    return img;
+  }
+  return el('div', 'thumb icon', 'ZIP');
+}
+
+async function showResults(list) {
+  const box = $('#results'); box.innerHTML = '';
+  state.results = list;
+  if (!list.length) return;
+  box.append(el('h2', null, t('results') + ' (' + list.length + ')'));
+  for (const r of list) {
+    const row = el('div', 'result');
+    row.append(await thumb(r.blob));
+    const meta = el('div', 'rmeta');
+    meta.append(el('strong', null, r.name), el('span', 'fine', r.note || E.fmtKB(r.blob.size)));
+    const dl = el('button', 'secondary', t('download'));
+    dl.onclick = () => E.download(r.blob, r.name);
+    meta.append(dl);
+    row.append(meta);
+    box.append(row);
+  }
+  if (list.length > 1) {
+    const all = el('button', 'primary wide', t('downloadAll'));
+    all.onclick = async () => {
+      const entries = [];
+      for (const r of list) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
+      E.download(E.toBlob(E.zipFiles(entries), 'application/zip'), 'formready-results.zip');
+    };
+    box.append(all);
+  }
+}
+
+async function runDemo() {
+  const tool = state.tool; if (!tool) return;
+  if (tool.slots) {
+    state.slots.photo = await E.syntheticFile('photo');
+    state.slots.signature = await E.syntheticFile('signature');
+    render();
+  } else {
+    const kind = tool.accept.startsWith('video/') ? 'video'
+      : tool.accept.startsWith('audio/') ? 'video'
+      : tool.accept.includes('pdf') && !tool.fileAccept ? 'pdf'
+      : tool.accept.includes('.csv') ? 'csv'
+      : tool.accept.includes('.txt') ? 'text'
+      : ['compress-image', 'exam-presets', 'crop-image', 'unzip', 'rename-files', 'zip-files'].includes(tool.slug) ? 'signature'
+      : 'photo';
+    state.files = [await E.syntheticFile(kind)];
+    if (['merge-images', 'compare-images'].includes(tool.slug)) {
+      const extra = await E.syntheticFile('signature');
+      state.files.push(extra);
+      if (tool.slug === 'compare-images') state.slots.b = extra;
+    }
+    if (tool.custom === 'crop') state.cropRect = { x: 20, y: 15, w: 320, h: 50 };
+    if (tool.custom === 'redact') state.boxes = [{ x: 110, y: 150, w: 300, h: 110 }];
+    render();
+  }
+  await doRun(state.tool);
+}
+
+function setLang(l) { lang = l; localStorage.setItem('fr-lang', l); render(); }
+window.addEventListener('popstate', render);
+document.addEventListener('DOMContentLoaded', () => {
+  const sel = $('#lang');
+  for (const [code, label] of [['en', 'English'], ['bn', 'বাংলা'], ['hi', 'हिन्दी']]) {
+    const o = el('option', null, label); o.value = code; if (code === lang) o.selected = true; sel.append(o);
+  }
+  sel.onchange = () => setLang(sel.value);
+  const home = $('#home'); if (home) home.href = '../index.html';
+  render();
+  if (new URLSearchParams(location.search).get('demo')) setTimeout(runDemo, 50);
+});

@@ -1,0 +1,895 @@
+/* FormReady tools engine - browser-only file operations.
+   Libraries: pdf-lib (global PDFLib), pdf.js (ESM), fflate (ESM). No network calls, no uploads. */
+import * as pdfjs from '../vendor/pdf.mjs';
+import { zipSync, unzipSync, strToU8 } from '../vendor/fflate.js';
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.mjs', import.meta.url).href;
+
+const L = window.PDFLib;
+export const MAX_PAGES = 40;
+
+export const kb = (n) => Math.round(n * 1000);
+export const fmtKB = (bytes) => (bytes / 1000).toFixed(bytes < 10000 ? 1 : 0) + ' KB';
+
+export async function toBytes(blob) { return new Uint8Array(await blob.arrayBuffer()); }
+export function toBlob(bytes, type = 'application/octet-stream') { return new Blob([bytes], { type }); }
+
+export async function loadImage(src) {
+  const url = src instanceof Blob ? URL.createObjectURL(src) : src;
+  try {
+    const img = new Image();
+    img.decoding = 'sync';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('Cannot read this image.')); img.src = url; });
+    return img;
+  } finally { if (src instanceof Blob) setTimeout(() => URL.revokeObjectURL(url), 5000); }
+}
+
+export function canvas(w, h, bg) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  const ctx = c.getContext('2d');
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height); }
+  return c;
+}
+
+export function canvasToBlob(c, type = 'image/jpeg', quality = 0.9) {
+  return new Promise((res) => c.toBlob((b) => res(b), type, quality));
+}
+
+/* Draw an image onto a canvas with fit mode, rotation and flips. */
+export function drawImage(img, { width, height, fit = 'contain', bg = '#ffffff', rotate = 0, flipH = false, flipV = false } = {}) {
+  const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
+  const rot = ((rotate % 360) + 360) % 360;
+  const swap = rot === 90 || rot === 270;
+  const boxW = Math.round(width || (swap ? srcH : srcW));
+  const boxH = Math.round(height || (swap ? srcW : srcH));
+  const c = canvas(boxW, boxH, fit === 'stretch' ? null : bg);
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.translate(boxW / 2, boxH / 2);
+  ctx.rotate((rot * Math.PI) / 180);
+  ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+  const availW = swap ? boxH : boxW, availH = swap ? boxW : boxH;
+  const s = fit === 'cover' ? Math.max(availW / srcW, availH / srcH) : Math.min(availW / srcW, availH / srcH);
+  const dw = srcW * s, dh = srcH * s;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
+  if (fit !== 'cover' && bg) { /* background already filled */ }
+  return c;
+}
+
+export function cropCanvas(img, rect, { scale = 1, format = 'image/jpeg', quality = 0.92, bg = '#ffffff' } = {}) {
+  const sx = Math.round(rect.x * scale), sy = Math.round(rect.y * scale);
+  const sw = Math.max(1, Math.round(rect.w * scale)), sh = Math.max(1, Math.round(rect.h * scale));
+  const c = canvas(sw, sh, format === 'image/jpeg' ? bg : null);
+  c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return c;
+}
+
+/* Binary-search JPEG quality at a given scale to land under target bytes. */
+async function bestQualityAt(c, targetBytes, type) {
+  if (type === 'image/png' || type === 'image/webp') {
+    const b = await canvasToBlob(c, type, 1);
+    return b.size <= targetBytes ? { blob: b, quality: 1 } : null;
+  }
+  let lo = 0.2, hi = 0.96, best = null;
+  for (let i = 0; i < 8; i++) {
+    const q = (lo + hi) / 2;
+    const b = await canvasToBlob(c, type, q);
+    if (b.size <= targetBytes) { best = { blob: b, quality: q }; lo = q; } else hi = q;
+  }
+  return best;
+}
+
+/* Compress an image to a maximum KB, downscaling only when quality alone cannot reach it. */
+export async function compressToMax(img, { maxKB, format = 'image/jpeg', rotate = 0, bg = '#ffffff', onStep } = {}) {
+  const target = Math.floor(kb(maxKB) * 0.97);
+  const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
+  let scale = 1;
+  for (let pass = 0; pass < 24 && scale > 0.08; pass++) {
+    const c = drawImage(img, { width: Math.round(srcW * scale), height: Math.round(srcH * scale), fit: 'stretch', rotate, bg });
+    const hit = await bestQualityAt(c, target, format);
+    onStep?.({ scale, bytes: hit?.blob.size });
+    if (hit) return { blob: hit.blob, width: c.width, height: c.height, quality: hit.quality, scale };
+    scale *= 0.88;
+  }
+  const c = drawImage(img, { width: Math.max(1, Math.round(srcW * scale)), height: Math.max(1, Math.round(srcH * scale)), fit: 'stretch', rotate, bg });
+  const blob = await canvasToBlob(c, format, 0.2);
+  return { blob, width: c.width, height: c.height, quality: 0.2, scale, overLimit: blob.size > kb(maxKB) };
+}
+
+/* Land inside a KB range (e.g. signature 10-20 KB), growing the image if it is too small. */
+export async function fitToRange(img, { minKB = 0, maxKB, format = 'image/jpeg', rotate = 0, bg = '#ffffff' } = {}) {
+  const max = Math.floor(kb(maxKB) * 0.97), min = Math.ceil(kb(minKB || 0) * 1.02);
+  const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
+  let best = null, scale = 1;
+  for (let up = 0; up < 5; up++) {
+    const w = Math.round(srcW * scale), h = Math.round(srcH * scale);
+    const c = drawImage(img, { width: w, height: h, fit: 'stretch', rotate, bg });
+    if (format !== 'image/jpeg') {
+      const b = await canvasToBlob(c, format, 1);
+      if (b.size <= max && b.size >= min) return { blob: b, width: w, height: h, quality: 1, scale };
+      best = b.size > max ? best : { blob: b, width: w, height: h, quality: 1, scale };
+      if (b.size < min) { scale *= 1.25; continue; }
+      scale *= 0.85; continue;
+    }
+    /* highest quality that still fits under max */
+    const hit = await bestQualityAt(c, max, format);
+    if (hit && hit.blob.size >= min) return { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
+    if (hit) best = { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
+    if (!hit) { scale *= 0.85; continue; }           /* too big even at low quality: shrink */
+    if (hit.blob.size < min) { scale *= 1.3; continue; } /* too small: grow */
+  }
+  return best || { blob: await canvasToBlob(drawImage(img, { width: srcW, height: srcH, fit: 'stretch', rotate, bg }), format, 0.9), width: srcW, height: srcH, quality: 0.9, scale, overLimit: true };
+}
+
+/* ---------- PDF ---------- */
+export async function pdfPageCount(bytes) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const n = doc.numPages; await doc.destroy(); return n;
+}
+
+export async function renderPdfPages(bytes, { scale = 2, pages = null, onPage } = {}) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const total = doc.numPages;
+  const list = pages || Array.from({ length: Math.min(total, MAX_PAGES) }, (_, i) => i + 1);
+  const out = [];
+  for (const n of list) {
+    const page = await doc.getPage(n);
+    const vp = page.getViewport({ scale });
+    const c = canvas(vp.width, vp.height, '#ffffff');
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    out.push({ page: n, canvas: c });
+    onPage?.(n, total);
+  }
+  await doc.destroy();
+  return { pages: out, total };
+}
+
+export async function imagesToPdf(items, { pageSize = 'a4', margin = 0, quality = 0.92, title = '' } = {}) {
+  const doc = await L.PDFDocument.create();
+  if (title) doc.setTitle(title);
+  const A4 = [595.28, 841.89];
+  for (const it of items) {
+    const img = it.canvas || drawImage(it.image, { fit: 'stretch' });
+    const jpg = await canvasToBlob(img, 'image/jpeg', quality);
+    const emb = await doc.embedJpg(await toBytes(jpg));
+    let pw, ph;
+    if (pageSize === 'a4') { pw = A4[0]; ph = A4[1]; }
+    else if (pageSize === 'a4-landscape') { pw = A4[1]; ph = A4[0]; }
+    else { pw = emb.width + margin * 2; ph = emb.height + margin * 2; }
+    const page = doc.addPage([pw, ph]);
+    const availW = pw - margin * 2, availH = ph - margin * 2;
+    const s = Math.min(availW / emb.width, availH / emb.height);
+    const w = emb.width * s, h = emb.height * s;
+    page.drawImage(emb, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+  }
+  return doc.save();
+}
+
+export async function mergePdfs(byteArrays) {
+  const out = await L.PDFDocument.create();
+  for (const b of byteArrays) {
+    const src = await L.PDFDocument.load(b, { ignoreEncryption: true });
+    const pages = await out.copyPages(src, src.getPageIndices());
+    pages.forEach((p) => out.addPage(p));
+  }
+  return out.save();
+}
+
+export function parseRanges(text, total) {
+  const out = [];
+  for (const part of String(text).split(',')) {
+    const p = part.trim(); if (!p) continue;
+    const m = p.match(/^(\d+)\s*(?:-\s*(\d+))?$/);
+    if (!m) throw new Error('Use page numbers like 1-3, 5, 8-10.');
+    const a = parseInt(m[1], 10), b = m[2] ? parseInt(m[2], 10) : a;
+    if (a < 1 || b > total || a > b) throw new Error('Page range ' + p + ' is outside 1-' + total + '.');
+    out.push({ from: a, to: b });
+  }
+  if (!out.length) throw new Error('Enter at least one page or range.');
+  return out;
+}
+
+export async function splitPdf(bytes, ranges, baseName = 'document') {
+  const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const out = [];
+  for (const r of ranges) {
+    const doc = await L.PDFDocument.create();
+    const idx = [];
+    for (let i = r.from; i <= r.to; i++) idx.push(i - 1);
+    const pages = await doc.copyPages(src, idx);
+    pages.forEach((p) => doc.addPage(p));
+    out.push({ name: baseName + '-p' + r.from + (r.to !== r.from ? '-' + r.to : '') + '.pdf', bytes: await doc.save() });
+  }
+  return out;
+}
+
+export async function pdfToImages(bytes, { dpi = 150, format = 'image/jpeg', quality = 0.9, pages = null, onPage } = {}) {
+  const scale = dpi / 72;
+  const { pages: rendered } = await renderPdfPages(bytes, { scale, pages, onPage });
+  const out = [];
+  for (const p of rendered) out.push({ name: 'page-' + String(p.page).padStart(2, '0') + (format === 'image/png' ? '.png' : '.jpg'), blob: await canvasToBlob(p.canvas, format, quality), page: p.page });
+  return out;
+}
+
+/* Rasterising PDF compression: renders each page, rebuilds the PDF, steps down until under the limit. */
+export async function compressPdfToMax(bytes, { maxKB, quality = 0.75, onStep } = {}) {
+  const target = Math.floor(kb(maxKB) * 0.97);
+  const ladders = [[150, 0.8], [120, 0.7], [110, 0.6], [96, 0.6], [96, 0.5], [80, 0.5], [72, 0.45], [60, 0.4], [50, 0.35]];
+  let last = null;
+  for (const [dpi, q] of ladders) {
+    const { pages } = await renderPdfPages(bytes, { scale: dpi / 72 });
+    const doc = await L.PDFDocument.create();
+    for (const p of pages) {
+      const jpg = await canvasToBlob(p.canvas, 'image/jpeg', q);
+      const emb = await doc.embedJpg(await toBytes(jpg));
+      const page = doc.addPage([emb.width, emb.height]);
+      page.drawImage(emb, { x: 0, y: 0, width: emb.width, height: emb.height });
+    }
+    const out = await doc.save();
+    last = { bytes: out, dpi, quality: q };
+    onStep?.({ dpi, quality: q, size: out.length });
+    if (out.length <= target) return { ...last, overLimit: false };
+  }
+  return { ...last, overLimit: true };
+}
+
+export async function stripPdfMetadata(bytes, { title = '', author = '', subject = '', keywords = '' } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  doc.setTitle(title); doc.setAuthor(author); doc.setSubject(subject); doc.setKeywords(keywords ? keywords.split(',') : []);
+  doc.setProducer(''); doc.setCreator('');
+  return doc.save();
+}
+
+export async function watermarkPdf(bytes, { text = 'SAMPLE', opacity = 0.18, size = 60, rotation = 45, color = [0.85, 0.1, 0.1] } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const font = await doc.embedFont(L.StandardFonts.HelveticaBold);
+  for (const page of doc.getPages()) {
+    const { width, height } = page.getSize();
+    const tw = font.widthOfTextAtSize(text, size);
+    page.drawText(text, {
+      x: width / 2 - (tw / 2) * Math.cos((rotation * Math.PI) / 180),
+      y: height / 2 - size / 3,
+      size, font, rotate: L.degrees(rotation), opacity,
+      color: L.rgb(color[0], color[1], color[2]),
+    });
+  }
+  return doc.save();
+}
+
+/* ---------- Photo + signature sheet ---------- */
+export async function photoSignatureSheet({ photo, signature, name = '', date = '', dpi = 150, signatureBox = [520, 150] } = {}) {
+  const A4 = [8.27, 11.69];
+  const c = canvas(A4[0] * dpi, A4[1] * dpi, '#ffffff');
+  const ctx = c.getContext('2d');
+  const S = dpi; /* px per inch */
+  ctx.fillStyle = '#111'; ctx.font = 'bold ' + Math.round(0.22 * S) + 'px system-ui, sans-serif';
+  ctx.fillText('Photo & Signature sheet', 0.9 * S, 1.1 * S);
+  ctx.font = Math.round(0.14 * S) + 'px system-ui, sans-serif'; ctx.fillStyle = '#555';
+  if (name) ctx.fillText(name, 0.9 * S, 1.4 * S);
+  if (date) ctx.fillText('Date: ' + date, 0.9 * S + 3.2 * S, 1.4 * S);
+
+  /* photo box 35x45 mm */
+  const pw = 1.378 * S, ph = 1.772 * S;
+  const blockW = pw + 0.8 * S + signatureBox[0];
+  const px = Math.max(0.9 * S, (A4[0] * S - blockW) / 2), py = 2.1 * S;
+  ctx.strokeStyle = '#bbb'; ctx.setLineDash([6, 6]); ctx.strokeRect(px, py, pw, ph); ctx.setLineDash([]);
+  if (photo) {
+    const img = await loadImage(photo);
+    const cov = drawImage(img, { width: pw, height: ph, fit: 'cover' });
+    ctx.drawImage(cov, px, py);
+  } else { ctx.fillStyle = '#f4f4f4'; ctx.fillRect(px, py, pw, ph); }
+  ctx.fillStyle = '#888'; ctx.font = Math.round(0.1 * S) + 'px system-ui, sans-serif';
+  ctx.fillText('Photo 35 × 45 mm', px, py + ph + 0.25 * S);
+
+  /* signature box */
+  const sw = signatureBox[0], sh = signatureBox[1], sx = px + pw + 0.8 * S, sy = py + ph - sh;
+  ctx.strokeStyle = '#bbb'; ctx.setLineDash([6, 6]); ctx.strokeRect(sx, sy, sw, sh); ctx.setLineDash([]);
+  if (signature) {
+    const sig = await loadImage(signature);
+    const fit = drawImage(sig, { width: sw, height: sh, fit: 'contain', bg: '#ffffff' });
+    ctx.drawImage(fit, sx, sy);
+  }
+  ctx.fillStyle = '#888'; ctx.fillText('Signature', sx, sy + sh + 0.25 * S);
+
+  ctx.fillStyle = '#999'; ctx.font = Math.round(0.09 * S) + 'px system-ui, sans-serif';
+  ctx.fillText('Printed from FormReady - check the official notice for exact photo and signature rules.', 0.9 * S, A4[1] * S - 0.7 * S);
+  return c;
+}
+
+
+
+/* ---------- image extras ---------- */
+export function applyFilters(img, { brightness = 100, contrast = 100, saturation = 100, grayscale = 0, sepia = 0, blur = 0, invert = 0 } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h, '#ffffff'), ctx = c.getContext('2d');
+  const parts = [];
+  if (brightness !== 100) parts.push(`brightness(${brightness}%)`);
+  if (contrast !== 100) parts.push(`contrast(${contrast}%)`);
+  if (saturation !== 100) parts.push(`saturate(${saturation}%)`);
+  if (grayscale) parts.push(`grayscale(${grayscale}%)`);
+  if (sepia) parts.push(`sepia(${sepia}%)`);
+  if (invert) parts.push(`invert(${invert}%)`);
+  if (blur) parts.push(`blur(${blur}px)`);
+  if (parts.length) ctx.filter = parts.join(' ');
+  ctx.drawImage(img, 0, 0);
+  return c;
+}
+
+export function addBorder(img, { pad = 24, color = '#ffffff', shadow = false } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w + pad * 2, h + pad * 2, color), ctx = c.getContext('2d');
+  if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4; }
+  ctx.drawImage(img, pad, pad);
+  return c;
+}
+
+export function watermarkImage(img, { text = 'SAMPLE', opacity = 0.25, size = null, rotation = -30, color = '#ffffff' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h, '#ffffff'), ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  const fs = size || Math.max(18, Math.round(Math.min(w, h) * 0.09));
+  ctx.save();
+  ctx.globalAlpha = opacity; ctx.fillStyle = color;
+  ctx.font = '700 ' + fs + 'px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.translate(w / 2, h / 2); ctx.rotate((rotation * Math.PI) / 180);
+  const tw = ctx.measureText(text).width;
+  const stepX = tw + fs * 2, stepY = fs * 3.4;
+  for (let y = -h; y < h; y += stepY) for (let x = -w; x < w; x += stepX) ctx.fillText(text, x, y);
+  ctx.restore();
+  return c;
+}
+
+export function mergeImages(images, { mode = 'vertical', gap = 12, bg = '#ffffff', cols = 2, cellW = 900 } = {}) {
+  const dims = images.map((i) => ({ w: i.naturalWidth || i.width, h: i.naturalHeight || i.height }));
+  let c;
+  if (mode === 'horizontal') {
+    const H = Math.max(...dims.map((d) => d.h));
+    const W = dims.reduce((a, d) => a + Math.round((d.w * H) / d.h), 0) + gap * (images.length - 1);
+    c = canvas(W, H, bg);
+    let x = 0;
+    images.forEach((img, i) => { const h = H, w = Math.round((dims[i].w * H) / dims[i].h); c.getContext('2d').drawImage(img, x, 0, w, h); x += w + gap; });
+  } else if (mode === 'vertical') {
+    const W = Math.max(...dims.map((d) => d.w));
+    const H = dims.reduce((a, d) => a + Math.round((d.h * W) / d.w), 0) + gap * (images.length - 1);
+    c = canvas(W, H, bg);
+    let y = 0;
+    images.forEach((img, i) => { const w = W, h = Math.round((dims[i].h * W) / dims[i].w); c.getContext('2d').drawImage(img, 0, y, w, h); y += h + gap; });
+  } else {
+    const rows = Math.ceil(images.length / cols);
+    const cellH = Math.round(cellW * 1.0);
+    c = canvas(cols * cellW + gap * (cols - 1), rows * cellH + gap * (rows - 1), bg);
+    images.forEach((img, i) => {
+      const r = Math.floor(i / cols), k = i % cols;
+      const fit = drawImage(img, { width: cellW, height: cellH, fit: 'contain', bg });
+      c.getContext('2d').drawImage(fit, k * (cellW + gap), r * (cellH + gap));
+    });
+  }
+  return c;
+}
+
+export async function faviconSet(img) {
+  const sizes = [16, 32, 48, 64, 128, 180, 192, 256, 512];
+  const out = [];
+  for (const s of sizes) {
+    const c = drawImage(img, { width: s, height: s, fit: 'cover' });
+    out.push({ name: 'icon-' + s + '.png', blob: await canvasToBlob(c, 'image/png') });
+  }
+  return out;
+}
+
+export function paletteOf(img, n = 8) {
+  const c = drawImage(img, { width: 160, height: 160, fit: 'stretch' });
+  const data = c.getContext('2d').getImageData(0, 0, 160, 160).data;
+  const buckets = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i] & 0xf8, g = data[i + 1] & 0xf8, b = data[i + 2] & 0xf8;
+    const k = (r << 16) | (g << 8) | b;
+    buckets.set(k, (buckets.get(k) || 0) + 1);
+  }
+  const top = [...buckets.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+  const hex = (k) => '#' + k.toString(16).padStart(6, '0');
+  const strip = canvas(n * 120, 140, '#ffffff'), ctx = strip.getContext('2d');
+  top.forEach(([k, count], i) => {
+    ctx.fillStyle = hex(k); ctx.fillRect(i * 120, 0, 120, 110);
+    ctx.fillStyle = '#111'; ctx.font = '14px system-ui'; ctx.fillText(hex(k), i * 120 + 8, 130);
+  });
+  return { colors: top.map(([k, count]) => ({ hex: hex(k), count })), strip };
+}
+
+export function compareImages(a, b, { gap = 16, bg = '#ffffff' } = {}) {
+  const W = Math.max(a.naturalWidth || a.width, b.naturalWidth || b.width);
+  const H = Math.max(a.naturalHeight || a.height, b.naturalHeight || b.height);
+  const c = canvas(W * 2 + gap, H, bg), ctx = c.getContext('2d');
+  ctx.drawImage(a, 0, 0, W, H);
+  ctx.drawImage(b, W + gap, 0, W, H);
+  return c;
+}
+
+export function redactImage(img, boxes, { color = '#000000' } = {}) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const c = canvas(w, h, '#ffffff'), ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  ctx.fillStyle = color;
+  for (const b of boxes || []) ctx.fillRect(Math.round(b.x), Math.round(b.y), Math.max(1, Math.round(b.w)), Math.max(1, Math.round(b.h)));
+  return c;
+}
+
+/* ---------- PDF extras ---------- */
+export async function organizePdf(bytes, { order = '', remove = '', rotate = 0 } = {}) {
+  const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const total = src.getPageCount();
+  const drop = new Set();
+  for (const r of remove ? parseRanges(remove, total) : []) for (let i = r.from; i <= r.to; i++) drop.add(i);
+  let idx;
+  if (order && order.trim()) {
+    idx = [];
+    for (const r of parseRanges(order, total)) for (let i = r.from; i <= r.to; i++) if (!drop.has(i)) idx.push(i - 1);
+  } else {
+    idx = Array.from({ length: total }, (_, i) => i).filter((i) => !drop.has(i + 1));
+  }
+  if (!idx.length) throw new Error('Every page was removed. Check the page numbers.');
+  const out = await L.PDFDocument.create();
+  const pages = await out.copyPages(src, idx);
+  pages.forEach((p, i) => {
+    if (rotate) p.setRotation(L.degrees((p.getRotation().angle + rotate) % 360));
+    out.addPage(p);
+  });
+  return out.save();
+}
+
+export async function pdfToText(bytes, { onPage } = {}) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const out = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const content = await page.getTextContent();
+    const line = content.items.map((i) => i.str).join(' ').replace(/\s+/g, ' ').trim();
+    out.push('--- Page ' + n + ' ---\n' + line);
+    onPage?.(n, doc.numPages);
+  }
+  await doc.destroy();
+  return out.join('\n\n');
+}
+
+export async function addPageNumbers(bytes, { position = 'bottom-center', start = 1, size = 10 } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  const pages = doc.getPages();
+  pages.forEach((page, i) => {
+    const { width, height } = page.getSize();
+    const label = String(start + i);
+    const tw = font.widthOfTextAtSize(label, size);
+    const x = position.includes('left') ? 36 : position.includes('right') ? width - 36 - tw : (width - tw) / 2;
+    const y = position.startsWith('top') ? height - 36 : 24;
+    page.drawText(label, { x, y, size, font, color: L.rgb(0.15, 0.15, 0.15) });
+  });
+  return doc.save();
+}
+
+export async function stampImageOnPdf(bytes, image, { page = 'last', corner = 'bottom-right', widthMm = 45, marginMm = 12 } = {}) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  const img = (image && typeof image === 'object' && (image.getContext || image.naturalWidth)) ? image : await loadImage(image);
+  const c = drawImage(img, { fit: 'contain', bg: '#ffffff' });
+  const png = await canvasToBlob(c, 'image/png');
+  const emb = await doc.embedPng(await toBytes(png));
+  const pages = doc.getPages();
+  const targets = page === 'all' ? pages : page === 'first' ? [pages[0]] : [pages[pages.length - 1]];
+  const MM = 72 / 25.4;
+  const w = widthMm * MM, h = (emb.height / emb.width) * w, m = marginMm * MM;
+  for (const p of targets) {
+    const { width, height } = p.getSize();
+    const x = corner.includes('left') ? m : width - w - m;
+    const y = corner.includes('top') ? height - h - m : m;
+    p.drawImage(emb, { x, y, width: w, height: h });
+  }
+  return doc.save();
+}
+
+/* ---------- synthetic sample files (for "try a sample") ---------- */
+export async function syntheticFile(kind) {
+  if (kind === 'pdf') {
+    const doc = await L.PDFDocument.create();
+    const font = await doc.embedFont(L.StandardFonts.Helvetica);
+    for (let i = 1; i <= 3; i++) {
+      const p = doc.addPage([595, 842]);
+      p.drawText('Sample document - page ' + i, { x: 60, y: 760, size: 24, font });
+      p.drawRectangle({ x: 60, y: 560, width: 460, height: 160, borderColor: L.rgb(0.04, 0.5, 0.44), borderWidth: 2 });
+      p.drawText('Synthetic page for testing only.', { x: 60, y: 520, size: 13, font });
+    }
+    const bytes = await doc.save();
+    return new File([bytes], 'sample-3-pages.pdf', { type: 'application/pdf' });
+  }
+  if (kind === 'video' || kind === 'audio') {
+    const res = await fetch('./_test/clip.mp4');
+    if (!res.ok) throw new Error('Add your own audio or video file for this tool.');
+    const buf = await res.arrayBuffer();
+    return new File([buf], 'sample-clip.mp4', { type: 'video/mp4' });
+  }
+  if (kind === 'text') {
+    const t = '  hello   world  \nsecond line\n\n\nsecond line\nThird LINE with extra   spaces\n';
+    return new File([new TextEncoder().encode(t)], 'sample-notes.txt', { type: 'text/plain' });
+  }
+  if (kind === 'csv') {
+    const t = 'name,city,amount\nArindam,Kolkata,100\nArindam,Kolkata,100\n,Ranchi,50\n  Sen,Delhi,75 \n';
+    return new File([new TextEncoder().encode(t)], 'sample-table.csv', { type: 'text/csv' });
+  }
+  if (kind === 'signature') {
+    const c = canvas(384, 77, '#ffffff'), x = c.getContext('2d');
+    x.strokeStyle = '#111'; x.lineWidth = 2; x.beginPath();
+    for (let i = 0; i < 40; i++) x.lineTo(20 + i * 8.5, 40 + Math.sin(i / 2) * 14);
+    x.stroke();
+    const b = await canvasToBlob(c, 'image/jpeg', 0.92);
+    return new File([b], 'sample-signature.jpg', { type: 'image/jpeg' });
+  }
+  const c = canvas(1200, 1600, '#cfd8dc'), x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 1200, 1600);
+  g.addColorStop(0, '#087f70'); g.addColorStop(1, '#f5b942');
+  x.fillStyle = g; x.fillRect(0, 0, 1200, 1600);
+  x.fillStyle = '#ffffff'; x.font = 'bold 96px system-ui'; x.fillText('SAMPLE', 110, 820);
+  x.font = '32px system-ui'; x.fillText('synthetic photo for testing', 110, 890);
+  const b = await canvasToBlob(c, 'image/jpeg', 0.92);
+  return new File([b], 'sample-photo.jpg', { type: 'image/jpeg' });
+}
+
+
+
+
+/* ---------- media (B5) ---------- */
+export async function videoFrames(file, { count = 6, format = 'image/jpeg', quality = 0.9, onStep } = {}) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.preload = 'auto'; v.muted = true; v.playsInline = true; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('Cannot read this video in the browser.')); });
+    const dur = v.duration;
+    if (!isFinite(dur) || dur <= 0) throw new Error('This video has no readable duration.');
+    const n = Math.min(30, Math.max(1, count));
+    const frames = [];
+    for (let i = 0; i < n; i++) {
+      const t = Math.min(dur - 0.05, (dur * (i + 0.5)) / n);
+      await new Promise((res) => { v.onseeked = () => res(); v.currentTime = t; });
+      const c = canvas(v.videoWidth, v.videoHeight);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      frames.push({ name: 'frame-' + String(i + 1).padStart(2, '0') + (format === 'image/png' ? '.png' : '.jpg'), blob: await canvasToBlob(c, format, quality), at: t });
+      onStep?.(i + 1, n);
+    }
+    return { frames, width: v.videoWidth, height: v.videoHeight, duration: dur };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+export async function decodeAudioFile(file) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    const buf = await file.arrayBuffer();
+    return await ctx.decodeAudioData(buf.slice(0));
+  } catch (e) {
+    throw new Error('Cannot decode this audio in the browser.');
+  } finally { ctx.close(); }
+}
+
+export function audioWaveform(audioBuffer, { width = 1200, height = 260, color = '#087f70', bg = '#ffffff' } = {}) {
+  const data = audioBuffer.getChannelData(0);
+  const c = canvas(width, height, bg), ctx = c.getContext('2d');
+  const step = Math.max(1, Math.floor(data.length / width));
+  ctx.fillStyle = color;
+  for (let x = 0; x < width; x++) {
+    let min = 1, max = -1;
+    for (let i = 0; i < step; i++) {
+      const v = data[x * step + i] || 0;
+      if (v < min) min = v; if (v > max) max = v;
+    }
+    const y1 = (1 + min) * height / 2, y2 = (1 + max) * height / 2;
+    ctx.fillRect(x, y1, 1, Math.max(1, y2 - y1));
+  }
+  return c;
+}
+
+export function sliceAudio(audioBuffer, { start = 0, end = null } = {}) {
+  const sr = audioBuffer.sampleRate;
+  const s = Math.max(0, Math.floor(start * sr));
+  const e = Math.min(audioBuffer.length, Math.floor((end == null ? audioBuffer.duration : end) * sr));
+  if (e <= s) throw new Error('The end time must be after the start time.');
+  const out = new AudioBuffer({ length: e - s, numberOfChannels: audioBuffer.numberOfChannels, sampleRate: sr });
+  for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) out.copyToChannel(audioBuffer.getChannelData(ch).slice(s, e), ch);
+  return out;
+}
+
+export function audioToWav(audioBuffer) {
+  const ch = audioBuffer.numberOfChannels, sr = audioBuffer.sampleRate, len = audioBuffer.length;
+  const bytes = 44 + len * ch * 2;
+  const buf = new ArrayBuffer(bytes), view = new DataView(buf);
+  const str = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, bytes - 8, true); str(8, 'WAVE');
+  str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, ch, true);
+  view.setUint32(24, sr, true); view.setUint32(28, sr * ch * 2, true); view.setUint16(32, ch * 2, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, len * ch * 2, true);
+  const chans = [];
+  for (let c = 0; c < ch; c++) chans.push(audioBuffer.getChannelData(c));
+  let off = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < ch; c++) {
+      const v = Math.max(-1, Math.min(1, chans[c][i]));
+      view.setInt16(off, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+      off += 2;
+    }
+  }
+  return new Uint8Array(buf);
+}
+
+/* ---------- utilities, developer, design, business (B4) ---------- */
+export function uuid4(n = 1) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(crypto.randomUUID ? crypto.randomUUID() : fallbackUuid());
+  return out;
+}
+function fallbackUuid() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+export async function hashText(text, algo = 'SHA-256') {
+  const buf = await crypto.subtle.digest(algo, new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function b64Encode(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+export function b64Decode(text) {
+  const bin = atob(String(text).replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function passwordGen({ length = 16, symbols = true, digits = true, upper = true, avoidAmbiguous = false } = {}) {
+  let pool = 'abcdefghijkmnopqrstuvwxyz';
+  if (!avoidAmbiguous) pool += 'l';
+  if (upper) pool += 'ABCDEFGHJKLMNPQRSTUVWXYZ' + (avoidAmbiguous ? '' : 'IO');
+  if (digits) pool += '23456789' + (avoidAmbiguous ? '' : '01');
+  if (symbols) pool += '!@#$%^&*-_=+?';
+  const n = Math.min(128, Math.max(6, +length || 16));
+  const bytes = crypto.getRandomValues(new Uint8Array(n));
+  let out = '';
+  for (let i = 0; i < n; i++) out += pool[bytes[i] % pool.length];
+  return out;
+}
+
+export function hexToRgb(hex) {
+  const h = String(hex).replace('#', '').trim();
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) throw new Error('Use a hex colour like #087f70.');
+  return { r: parseInt(full.slice(0, 2), 16), g: parseInt(full.slice(2, 4), 16), b: parseInt(full.slice(4, 6), 16) };
+}
+export function rgbToHsl({ r, g, b }) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0; const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+  }
+  return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+export function colorReport(hex) {
+  const rgb = hexToRgb(hex), hsl = rgbToHsl(rgb);
+  return { hex: '#' + String(hex).replace('#', '').toLowerCase(), rgb, hsl };
+}
+
+export function cssGradient({ from = '#087f70', to = '#f5b942', angle = 135, type = 'linear' } = {}) {
+  return type === 'radial'
+    ? `background: radial-gradient(circle, ${from}, ${to});`
+    : `background: linear-gradient(${angle}deg, ${from}, ${to});`;
+}
+
+const UNITS = {
+  length: { mm: 0.001, cm: 0.01, m: 1, km: 1000, inch: 0.0254, ft: 0.3048, mile: 1609.344 },
+  mass: { mg: 1e-6, g: 0.001, kg: 1, tonne: 1000, oz: 0.0283495, lb: 0.453592 },
+};
+export function convertUnit({ value, from, to, family }) {
+  const v = Number(value);
+  if (!isFinite(v)) throw new Error('Enter a number to convert.');
+  if (family === 'temperature') {
+    const c = from === 'C' ? v : from === 'F' ? (v - 32) * 5 / 9 : v - 273.15;
+    return to === 'C' ? c : to === 'F' ? c * 9 / 5 + 32 : c + 273.15;
+  }
+  const table = UNITS[family];
+  if (!table || !table[from] || !table[to]) throw new Error('Pick two units from the same list.');
+  return (v * table[from]) / table[to];
+}
+
+export function dateDiff(a, b) {
+  const d1 = new Date(a), d2 = new Date(b);
+  if (isNaN(d1) || isNaN(d2)) throw new Error('Pick two valid dates.');
+  const ms = d2 - d1, days = Math.round(ms / 86400000);
+  const years = Math.floor(days / 365.25);
+  return { days, weeks: Math.floor(days / 7), months: Math.floor(days / 30.44), years, businessDays: businessDaysBetween(d1, d2) };
+}
+function businessDaysBetween(a, b) {
+  let n = 0; const d = new Date(a); d.setHours(12, 0, 0, 0);
+  const end = new Date(b); end.setHours(12, 0, 0, 0);
+  const sign = end >= d ? 1 : -1;
+  while (sign > 0 ? d < end : d > end) { d.setDate(d.getDate() + sign); const w = d.getDay(); if (w !== 0 && w !== 6) n++; }
+  return n;
+}
+
+export function emi({ principal, rate, months }) {
+  const p = Number(principal), r = Number(rate) / 1200, n = Number(months);
+  if (!(p > 0) || !(n > 0)) throw new Error('Enter the loan amount and the number of months.');
+  const emiValue = r === 0 ? p / n : (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+  const total = emiValue * n;
+  return { emi: Math.round(emiValue), total: Math.round(total), interest: Math.round(total - p) };
+}
+
+export function utmLink({ url, source, medium, campaign, term, content }) {
+  if (!url || !/^https?:\/\//i.test(url)) throw new Error('Enter a full link starting with http:// or https://');
+  const u = new URL(url);
+  const add = { utm_source: source, utm_medium: medium, utm_campaign: campaign, utm_term: term, utm_content: content };
+  for (const [k, v] of Object.entries(add)) if (v) u.searchParams.set(k, v);
+  return u.toString();
+}
+
+/* ---------- files, data and text ---------- */
+export async function zipEntries(files) {
+  const entries = [];
+  for (const f of files) entries.push({ name: f.name, bytes: await toBytes(f) });
+  return zipFiles(entries);
+}
+
+export function unzipAll(bytes) {
+  const out = [];
+  const files = unzipSync(new Uint8Array(bytes));
+  for (const name of Object.keys(files)) {
+    const data = files[name];
+    if (!data || !data.length) continue;
+    if (name.endsWith('/')) continue;
+    out.push({ name, blob: toBlob(data) });
+  }
+  return out;
+}
+
+export async function sha256Hex(blob) {
+  const buf = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function inspectFile(file) {
+  const info = { name: file.name, size: file.size, type: file.type || 'unknown' };
+  const ext = extName(file.name);
+  if (file.type.startsWith('image/')) {
+    const img = await loadImage(file);
+    info.width = img.naturalWidth; info.height = img.naturalHeight;
+  } else if (file.type === 'application/pdf' || ext === 'pdf') {
+    info.pages = await pdfPageCount(await toBytes(file));
+  }
+  if (file.size < 8 * 1024 * 1024) info.sha256 = await sha256Hex(file);
+  return info;
+}
+
+/* small RFC4180 reader */
+export function parseCsv(text, delimiter = ',') {
+  const rows = []; let row = [], field = '', quoted = false;
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') { if (src[i + 1] === '"') { field += '"'; i++; } else quoted = false; }
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === delimiter) { row.push(field); field = ''; }
+    else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else field += ch;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter((r) => r.length > 1 || (r[0] || '').trim() !== '');
+}
+
+export function toCsv(rows, delimiter = ',') {
+  const esc = (v) => { const s = v == null ? '' : String(v); return /["\n\r,;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return rows.map((r) => r.map(esc).join(delimiter)).join('\n');
+}
+
+export function csvToJson(text, delimiter = ',') {
+  const rows = parseCsv(text, delimiter);
+  if (!rows.length) throw new Error('No rows found in this CSV.');
+  const head = rows[0].map((h) => h.trim());
+  const out = rows.slice(1).map((r) => { const o = {}; head.forEach((h, i) => { o[h] = r[i] ?? ''; }); return o; });
+  return JSON.stringify(out, null, 2);
+}
+
+export function jsonToCsv(text, delimiter = ',') {
+  let data;
+  try { data = JSON.parse(text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); }
+  const arr = Array.isArray(data) ? data : [data];
+  if (!arr.length) throw new Error('The JSON has no rows.');
+  const head = [...new Set(arr.flatMap((o) => Object.keys(o)))];
+  const rows = [head, ...arr.map((o) => head.map((h) => (o[h] && typeof o[h] === 'object' ? JSON.stringify(o[h]) : o[h] ?? '')))];
+  return toCsv(rows, delimiter);
+}
+
+export function cleanCsv(text, { dedupe = true, dropEmpty = true, trim = true, delimiter = ',' } = {}) {
+  let rows = parseCsv(text, delimiter);
+  const before = Math.max(0, rows.length - 1);
+  if (trim) rows = rows.map((r) => r.map((c) => c.trim()));
+  if (dropEmpty) rows = rows.filter((r, i) => i === 0 || r.some((c) => c !== ''));
+  if (dedupe) {
+    const seen = new Set(); const out = [rows[0]];
+    for (const r of rows.slice(1)) { const k = r.join('\u0001'); if (!seen.has(k)) { seen.add(k); out.push(r); } }
+    rows = out;
+  }
+  const after = Math.max(0, rows.length - 1);
+  return { text: toCsv(rows, delimiter), before, after };
+}
+
+export function transformText(text, { mode = 'trim', find = '', replace = '', sortLines = false, dedupeLines = false } = {}) {
+  let t = text;
+  if (mode === 'upper') t = t.toUpperCase();
+  else if (mode === 'lower') t = t.toLowerCase();
+  else if (mode === 'title') t = t.replace(/\w\S*/g, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+  else if (mode === 'sentences') t = t.replace(/(^\s*\w|[.!?]\s+\w)/g, (c) => c.toUpperCase());
+  if (mode === 'trim' || mode === 'clean') t = t.split('\n').map((l) => l.trim()).join('\n');
+  if (mode === 'clean') t = t.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
+  if (find) t = t.split(find).join(replace);
+  if (sortLines) t = t.split('\n').sort((a, b) => a.localeCompare(b)).join('\n');
+  if (dedupeLines) { const seen = new Set(); t = t.split('\n').filter((l) => { if (seen.has(l)) return false; seen.add(l); return true; }).join('\n'); }
+  return t;
+}
+
+export function textStats(text) {
+  const words = (text.match(/\S+/g) || []).length;
+  const chars = text.length;
+  const sentences = (text.match(/[^.!?]+[.!?]+/g) || []).length || (words ? 1 : 0);
+  const lines = text ? text.split('\n').length : 0;
+  return { words, chars, sentences, lines, readMinutes: Math.max(1, Math.round(words / 200)) };
+}
+
+export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {
+  return files.map((f, i) => {
+    const n = String(start + i).padStart(pad, '0');
+    const base = baseName(f.name), ext = extName(f.name);
+    const out = pattern
+      .replace(/\{name\}/g, base)
+      .replace(/\{n\}/g, n)
+      .replace(/\{ext\}/g, ext);
+    return { name: out.includes('.') ? out : out + '.' + ext, file: f };
+  });
+}
+
+export function jsonFormat(text, { mode = 'pretty' } = {}) {
+  let data;
+  try { data = JSON.parse(text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); }
+  const out = mode === 'minify' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
+  return out;
+}
+
+export function zipFiles(entries) {
+  const obj = {};
+  const used = new Set();
+  for (const e of entries) {
+    let name = e.name, i = 1;
+    while (used.has(name)) { const dot = e.name.lastIndexOf('.'); name = dot > 0 ? e.name.slice(0, dot) + '-' + i + e.name.slice(dot) : e.name + '-' + i; i++; }
+    used.add(name);
+    obj[name] = new Uint8Array(e.bytes || []);
+  }
+  return zipSync(obj, { level: 6 });
+}
+
+export function download(data, name, type = 'application/octet-stream') {
+  const blob = data instanceof Blob ? data : toBlob(data, type);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function baseName(name = 'file') { return name.replace(/\.[^.]+$/, '') || 'file'; }
+export function extName(name = '') { const m = name.match(/\.([^.]+)$/); return m ? m[1].toLowerCase() : ''; }

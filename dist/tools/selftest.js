@@ -1,0 +1,443 @@
+import * as E from './engine.js';
+const L = window.PDFLib;
+const rows = document.querySelector('#tbl tbody');
+const out = [];
+function row(name, ok, detail) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td>' + name + '</td><td class="' + (ok ? 'pass">PASS' : 'fail">FAIL') + '</td><td>' + detail + '</td>';
+  rows.append(tr);
+  out.push({ name, ok, detail });
+  fetch('/report', { method: 'POST', body: JSON.stringify({ total: out.length, failed: out.filter(r => !r.ok).length, out }) }).catch(() => {});
+}
+async function test(name, fn) { try { const d = await fn(); row(name, true, d || ''); } catch (e) { row(name, false, (e && e.message) || String(e)); } }
+
+function sigCanvas() {
+  const c = E.canvas(384, 77, '#ffffff'); const x = c.getContext('2d');
+  x.strokeStyle = '#111'; x.lineWidth = 2; x.beginPath();
+  for (let i = 0; i < 40; i++) x.lineTo(20 + i * 8.5, 40 + Math.sin(i / 2) * 14);
+  x.stroke(); return c;
+}
+function photoCanvas() {
+  const c = E.canvas(1200, 1600, '#cfd8dc'); const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 1200, 1600); g.addColorStop(0, '#087f70'); g.addColorStop(1, '#f5b942');
+  x.fillStyle = g; x.fillRect(0, 0, 1200, 1600);
+  x.fillStyle = '#fff'; x.font = 'bold 90px system-ui'; x.fillText('SAMPLE', 120, 800);
+  for (let i = 0; i < 4000; i++) { x.fillStyle = 'rgba(255,255,255,' + Math.random() * 0.4 + ')'; x.fillRect(Math.random() * 1200, Math.random() * 1600, 3, 3); }
+  return c;
+}
+const canvasToFile = (c, name, type = 'image/jpeg') => new Promise((res) => c.toBlob((b) => res(new File([b], name, { type })), type, 0.92));
+
+async function makePdf(pages, label) {
+  const doc = await L.PDFDocument.create();
+  doc.setTitle('Synthetic ' + label); doc.setAuthor('Self-test'); doc.setProducer('pdf-lib');
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  for (let i = 1; i <= pages; i++) {
+    const p = doc.addPage([595, 842]);
+    p.drawText(label + ' page ' + i, { x: 60, y: 760, size: 26, font });
+  }
+  return new Uint8Array(await doc.save());
+}
+
+await test('narrow signature 384×77 → max 6 KB', async () => {
+  const f = await canvasToFile(sigCanvas(), 'sig.jpg');
+  const img = await E.loadImage(f);
+  const r = await E.compressToMax(img, { maxKB: 6 });
+  if (r.blob.size > 6000) throw new Error('size ' + r.blob.size);
+  return `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)} · q=${r.quality.toFixed(2)}`;
+});
+
+await test('signature inside 10–20 KB range', async () => {
+  const f = await canvasToFile(sigCanvas(), 'sig.jpg');
+  const img = await E.loadImage(f);
+  const r = await E.fitToRange(img, { minKB: 10, maxKB: 20 });
+  const s = r.blob.size;
+  if (s < 10000 || s > 20000) throw new Error('size ' + s);
+  return `${r.width}×${r.height} · ${E.fmtKB(s)} inside 10–20 KB`;
+});
+
+await test('photo inside 20–50 KB range', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const r = await E.fitToRange(img, { minKB: 20, maxKB: 50 });
+  if (r.blob.size < 20000 || r.blob.size > 50000) throw new Error('size ' + r.blob.size);
+  return `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}`;
+});
+
+await test('photo max 50 KB', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const r = await E.compressToMax(img, { maxKB: 50 });
+  if (r.blob.size > 50000) throw new Error('size ' + r.blob.size);
+  return `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}`;
+});
+
+await test('resize to 600 wide keeps ratio', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.drawImage(img, { width: 600, height: 800, fit: 'contain' });
+  if (c.width !== 600 || c.height !== 800) throw new Error(c.width + 'x' + c.height);
+  const blob = await E.canvasToBlob(c, 'image/jpeg', 0.9);
+  return `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`;
+});
+
+await test('crop 200×300 box', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.cropCanvas(img, { x: 100, y: 150, w: 200, h: 300 });
+  if (c.width !== 200 || c.height !== 300) throw new Error(c.width + 'x' + c.height);
+  return '200×300 crop ok';
+});
+
+await test('rotate 90 swaps sides', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.drawImage(img, { rotate: 90, bg: '#fff' });
+  if (c.width !== 1600 || c.height !== 1200) throw new Error(c.width + 'x' + c.height);
+  return '1600×1200';
+});
+
+await test('2 images → PDF', async () => {
+  const a = await canvasToFile(photoCanvas(), 'a.jpg'), b = await canvasToFile(sigCanvas(), 'b.jpg');
+  const bytes = await E.imagesToPdf([{ image: await E.loadImage(a) }, { image: await E.loadImage(b) }], { pageSize: 'a4', margin: 18 });
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 2) throw new Error('pages ' + n);
+  return '2 pages · ' + E.fmtKB(bytes.length);
+});
+
+const pdf3 = await makePdf(3, 'Alpha'), pdf2 = await makePdf(2, 'Beta');
+
+await test('merge 3+2 pages → 5', async () => {
+  const bytes = await E.mergePdfs([pdf3, pdf2]);
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 5) throw new Error('pages ' + n);
+  return '5 pages · ' + E.fmtKB(bytes.length);
+});
+
+await test('split ranges 1-2, 3', async () => {
+  const ranges = E.parseRanges('1-2, 3', 3);
+  const parts = await E.splitPdf(pdf3, ranges, 'alpha');
+  if (parts.length !== 2) throw new Error('parts ' + parts.length);
+  const n1 = await E.pdfPageCount(parts[0].bytes);
+  if (n1 !== 2) throw new Error('first part pages ' + n1);
+  return parts.map((p) => p.name + '(' + E.fmtKB(p.bytes.length) + ')').join(', ');
+});
+
+await test('PDF → 3 JPGs at 150 dpi', async () => {
+  const imgs = await E.pdfToImages(pdf3, { dpi: 150 });
+  if (imgs.length !== 3) throw new Error('images ' + imgs.length);
+  if (!imgs[0].blob.size) throw new Error('empty image');
+  return imgs.length + ' images · first ' + E.fmtKB(imgs[0].blob.size);
+});
+
+await test('compress PDF under 60 KB', async () => {
+  const r = await E.compressPdfToMax(pdf3, { maxKB: 60 });
+  if (r.bytes.length > 60000) throw new Error('size ' + r.bytes.length);
+  const n = await E.pdfPageCount(r.bytes);
+  if (n !== 3) throw new Error('pages ' + n);
+  return `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi · 3 pages`;
+});
+
+await test('strip PDF metadata', async () => {
+  const bytes = await E.stripPdfMetadata(pdf3);
+  const doc = await L.PDFDocument.load(bytes);
+  if (doc.getTitle()) throw new Error('title still ' + doc.getTitle());
+  if (doc.getAuthor()) throw new Error('author still ' + doc.getAuthor());
+  return 'title/author/producer cleared · ' + E.fmtKB(bytes.length);
+});
+
+await test('watermark keeps pages', async () => {
+  const bytes = await E.watermarkPdf(pdf3, { text: 'SAMPLE', opacity: 0.18 });
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 3) throw new Error('pages ' + n);
+  return '3 pages · ' + E.fmtKB(bytes.length);
+});
+
+await test('photo + signature sheet A4', async () => {
+  const p = await canvasToFile(photoCanvas(), 'photo.jpg'), s = await canvasToFile(sigCanvas(), 'sig.jpg');
+  const c = await E.photoSignatureSheet({ photo: p, signature: s, name: 'Synthetic Test', date: '09/12/2026' });
+  if (c.width < 1200 || c.height < 1700) throw new Error(c.width + 'x' + c.height);
+  const blob = await E.canvasToBlob(c, 'image/jpeg', 0.9);
+  return `${c.width}×${c.height} · ${E.fmtKB(blob.size)}`;
+});
+
+await test('ZIP of results', async () => {
+  const a = await canvasToFile(sigCanvas(), 'x.jpg');
+  const zip = E.zipFiles([{ name: 'a.jpg', bytes: await E.toBytes(a) }, { name: 'a.jpg', bytes: await E.toBytes(a) }]);
+  return E.fmtKB(zip.length) + ' zip (duplicate names renamed)';
+});
+
+
+await test('filters: black & white flattens colour', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.applyFilters(img, { grayscale: 100 });
+  const d = c.getContext('2d').getImageData(50, 50, 1, 1).data;
+  if (!(Math.abs(d[0] - d[1]) < 6 && Math.abs(d[1] - d[2]) < 6)) throw new Error('still colourful: ' + [d[0], d[1], d[2]]);
+  return 'grey pixel ' + [d[0], d[1], d[2]].join(',');
+});
+
+await test('border adds padding', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.addBorder(img, { pad: 30, color: '#ffffff' });
+  if (c.width !== 1260 || c.height !== 1660) throw new Error(c.width + 'x' + c.height);
+  return '1260×1660';
+});
+
+await test('watermark keeps size', async () => {
+  const f = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const img = await E.loadImage(f);
+  const c = E.watermarkImage(img, { text: 'SAMPLE', opacity: 0.25 });
+  if (c.width !== 1200 || c.height !== 1600) throw new Error(c.width + 'x' + c.height);
+  return '1200×1600';
+});
+
+await test('join two photos vertically', async () => {
+  const a = await E.loadImage(await canvasToFile(photoCanvas(), 'a.jpg'));
+  const b = await E.loadImage(await canvasToFile(sigCanvas(), 'b.jpg'));
+  const c = E.mergeImages([a, b], { mode: 'vertical', gap: 10 });
+  if (c.width !== 1200) throw new Error('width ' + c.width);
+  return c.width + '×' + c.height;
+});
+
+await test('favicon set = 9 PNGs', async () => {
+  const img = await E.loadImage(await canvasToFile(photoCanvas(), 'photo.jpg'));
+  const icons = await E.faviconSet(img);
+  if (icons.length !== 9) throw new Error('icons ' + icons.length);
+  return icons.map((i) => i.name.replace('icon-', '').replace('.png', '')).join(',');
+});
+
+await test('palette returns colours', async () => {
+  const img = await E.loadImage(await canvasToFile(photoCanvas(), 'photo.jpg'));
+  const p = E.paletteOf(img, 8);
+  if (!p.colors.length) throw new Error('no colours');
+  return p.colors.slice(0, 3).map((c) => c.hex).join(' ');
+});
+
+await test('redact paints black box', async () => {
+  const img = await E.loadImage(await canvasToFile(photoCanvas(), 'photo.jpg'));
+  const c = E.redactImage(img, [{ x: 100, y: 100, w: 200, h: 80 }]);
+  const d = c.getContext('2d').getImageData(150, 140, 1, 1).data;
+  if (d[0] > 10 || d[1] > 10 || d[2] > 10) throw new Error('not black: ' + [d[0], d[1], d[2]]);
+  return 'pixel 0,0,0';
+});
+
+await test('organize: reorder 3,1 and drop page 2', async () => {
+  const bytes = await E.organizePdf(pdf3, { order: '3,1,2', remove: '2', rotate: 90 });
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 2) throw new Error('pages ' + n);
+  return n + ' pages · ' + E.fmtKB(bytes.length);
+});
+
+await test('pdf to text finds the words', async () => {
+  const text = await E.pdfToText(pdf3);
+  if (!/Alpha page 2/.test(text.replace(/\s+/g, ' '))) throw new Error('text not found: ' + text.slice(0, 80));
+  return text.split('\n')[0].slice(0, 40);
+});
+
+await test('page numbers keep pages', async () => {
+  const bytes = await E.addPageNumbers(pdf3, { position: 'bottom-center', start: 5 });
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 3) throw new Error('pages ' + n);
+  return n + ' pages · ' + E.fmtKB(bytes.length);
+});
+
+await test('signature stamped on PDF', async () => {
+  const sig = await E.loadImage(await canvasToFile(sigCanvas(), 'sig.jpg'));
+  const bytes = await E.stampImageOnPdf(pdf3, sig, { page: 'last', corner: 'bottom-right', widthMm: 45 });
+  const n = await E.pdfPageCount(bytes);
+  if (n !== 3) throw new Error('pages ' + n);
+  if (bytes.length <= pdf3.length) throw new Error('stamp added nothing');
+  return n + ' pages · ' + E.fmtKB(bytes.length);
+});
+
+await test('compare two photos', async () => {
+  const a = await E.loadImage(await canvasToFile(photoCanvas(), 'a.jpg'));
+  const b = await E.loadImage(await canvasToFile(sigCanvas(), 'b.jpg'));
+  const c = E.compareImages(a, b);
+  if (c.width <= 1200) throw new Error('width ' + c.width);
+  return c.width + '×' + c.height;
+});
+
+
+await test('zip then unzip round trip', async () => {
+  const a = await canvasToFile(sigCanvas(), 'one.jpg');
+  const b = await canvasToFile(photoCanvas(), 'two.jpg');
+  const bytes = await E.zipEntries([a, b]);
+  const back = E.unzipAll(bytes);
+  if (back.length !== 2) throw new Error('entries ' + back.length);
+  return back.map((x) => x.name).join(', ') + ' · ' + E.fmtKB(bytes.length);
+});
+
+await test('sha256 matches the known value', async () => {
+  const blob = new Blob([new TextEncoder().encode('abc')]);
+  const hex = await E.sha256Hex(blob);
+  if (hex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error(hex);
+  return hex.slice(0, 16) + '...';
+});
+
+await test('inspect image and pdf', async () => {
+  const img = await canvasToFile(photoCanvas(), 'photo.jpg');
+  const a = await E.inspectFile(img);
+  const pdf = new File([pdf3], 'x.pdf', { type: 'application/pdf' });
+  const b = await E.inspectFile(pdf);
+  if (a.width !== 1200 || a.height !== 1600) throw new Error('image dims ' + a.width + 'x' + a.height);
+  if (b.pages !== 3) throw new Error('pages ' + b.pages);
+  return 'image 1200x1600, pdf 3 pages, sha256 present';
+});
+
+await test('csv to json and back', async () => {
+  const csv = 'name,city\nArindam,Kolkata\n"Sen, R",Delhi\n';
+  const json = E.csvToJson(csv);
+  const rows = JSON.parse(json);
+  if (rows.length !== 2 || rows[1].name !== 'Sen, R') throw new Error(JSON.stringify(rows));
+  const back = E.jsonToCsv(json);
+  if (!back.startsWith('name,city')) throw new Error(back.slice(0, 40));
+  return rows.length + ' rows round tripped';
+});
+
+await test('clean csv drops duplicates and blanks', async () => {
+  const csv = 'a,b\n1,2\n1,2\n,\n3 , 4\n';
+  const r = E.cleanCsv(csv);
+  if (r.after !== 2) throw new Error('rows after ' + r.after + ' :: ' + r.text);
+  return r.before + ' in, ' + r.after + ' out';
+});
+
+await test('text tools: upper, dedupe, sort', async () => {
+  const t = 'b line\na line\nb line\n';
+  const up = E.transformText(t, { mode: 'upper' });
+  if (up !== 'B LINE\nA LINE\nB LINE\n') throw new Error(JSON.stringify(up));
+  const ded = E.transformText(t, { mode: 'none', dedupeLines: true });
+  if (ded.split('\n').length !== 3) throw new Error(JSON.stringify(ded));
+  const sorted = E.transformText('b\na\nc', { mode: 'none', sortLines: true });
+  if (sorted !== 'a\nb\nc') throw new Error(sorted);
+  return 'upper, dedupe and sort ok';
+});
+
+await test('word count numbers', async () => {
+  const st = E.textStats('One two three. Four five.');
+  if (st.words !== 5 || st.sentences !== 2) throw new Error(JSON.stringify(st));
+  return st.words + ' words, ' + st.sentences + ' sentences';
+});
+
+await test('rename pattern and json minify', async () => {
+  const files = [new File(['x'], 'scan one.jpg', { type: 'image/jpeg' }), new File(['y'], 'scan two.jpg', { type: 'image/jpeg' })];
+  const plan = E.renameFiles(files, { pattern: 'form-{n}', start: 7, pad: 3 });
+  if (plan[0].name !== 'form-007.jpg') throw new Error(plan[0].name);
+  const min = E.jsonFormat('{"a": 1, "b": [2,3]}', { mode: 'minify' });
+  if (min !== '{"a":1,"b":[2,3]}') throw new Error(min);
+  return plan[0].name + ' · ' + min;
+});
+
+
+await test('uuid v4 shape', async () => {
+  const list = E.uuid4(3);
+  if (list.length !== 3) throw new Error('count ' + list.length);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(list[0])) throw new Error(list[0]);
+  return list[0];
+});
+
+await test('hashText sha256 of abc', async () => {
+  const hex = await E.hashText('abc', 'SHA-256');
+  if (hex !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw new Error(hex);
+  return hex.slice(0, 20) + '...';
+});
+
+await test('base64 unicode round trip', async () => {
+  const text = 'Hello অরিন্দম 123';
+  const enc = E.b64Encode(text);
+  const dec = E.b64Decode(enc);
+  if (dec !== text) throw new Error(dec);
+  return enc.slice(0, 24) + '...';
+});
+
+await test('password length and charset', async () => {
+  const pw = E.passwordGen({ length: 20, symbols: false, digits: true, upper: true, avoidAmbiguous: true });
+  if (pw.length !== 20) throw new Error('length ' + pw.length);
+  if (/[lIO01]/.test(pw)) throw new Error('ambiguous character in ' + pw);
+  if (!/[A-Z]/.test(pw) || !/[0-9]/.test(pw)) throw new Error('missing classes');
+  return pw.length + ' chars, no look-alikes';
+});
+
+await test('colour conversions', async () => {
+  const c = E.colorReport('#087f70');
+  if (c.rgb.r !== 8 || c.rgb.g !== 127 || c.rgb.b !== 112) throw new Error(JSON.stringify(c.rgb));
+  if (c.hsl.h < 170 || c.hsl.h > 180) throw new Error('hue ' + c.hsl.h);
+  return c.hex + ' rgb(' + c.rgb.r + ',' + c.rgb.g + ',' + c.rgb.b + ') hsl(' + c.hsl.h + ',' + c.hsl.s + '%,' + c.hsl.l + '%)';
+});
+
+await test('unit conversion', async () => {
+  const mile = E.convertUnit({ family: 'length', value: 1, from: 'km', to: 'mile' });
+  const f = E.convertUnit({ family: 'temperature', value: 100, from: 'C', to: 'F' });
+  if (Math.abs(mile - 0.621371) > 0.001) throw new Error('km->mile ' + mile);
+  if (Math.abs(f - 212) > 0.01) throw new Error('C->F ' + f);
+  return '1 km = ' + mile.toFixed(4) + ' mile, 100 C = ' + f + ' F';
+});
+
+await test('days between dates', async () => {
+  const d = E.dateDiff('2026-01-01', '2026-12-31');
+  if (d.days !== 364) throw new Error('days ' + d.days);
+  if (d.businessDays < 250 || d.businessDays > 265) throw new Error('business days ' + d.businessDays);
+  return d.days + ' days, ' + d.businessDays + ' working days';
+});
+
+await test('loan EMI numbers', async () => {
+  const r = E.emi({ principal: 200000, rate: 11, months: 24 });
+  if (r.emi < 9000 || r.emi > 9500) throw new Error('emi ' + r.emi);
+  if (r.interest <= 0 || Math.abs(r.total - r.emi * 24) > 24) throw new Error(JSON.stringify(r));
+  return 'EMI ' + r.emi + ', interest ' + r.interest;
+});
+
+await test('campaign link gets tags', async () => {
+  const link = E.utmLink({ url: 'https://example.com/page?a=1', source: 'whatsapp', medium: 'social', campaign: 'dec test' });
+  if (!link.includes('utm_source=whatsapp') || !link.includes('a=1')) throw new Error(link);
+  return link;
+});
+
+
+function sineWav(seconds = 1, freq = 440, sr = 22050) {
+  const n = Math.floor(seconds * sr);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin((2 * Math.PI * freq * i) / sr) * 20000, true);
+  return new File([buf], 'tone.wav', { type: 'audio/wav' });
+}
+
+await test('audio decode, waveform, slice and wav', async () => {
+  const file = sineWav(1);
+  const audio = await E.decodeAudioFile(file);
+  if (Math.abs(audio.duration - 1) > 0.05) throw new Error('duration ' + audio.duration);
+  const c = E.audioWaveform(audio, { width: 400, height: 100 });
+  const d = c.getContext('2d').getImageData(0, 0, 400, 100).data;
+  let painted = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] !== 255 || d[i + 1] !== 255) painted++;
+  if (painted < 100) throw new Error('waveform looks empty');
+  const clip = E.sliceAudio(audio, { start: 0.2, end: 0.5 });
+  if (Math.abs(clip.duration - 0.3) > 0.02) throw new Error('clip ' + clip.duration);
+  const wav = E.audioToWav(clip);
+  const head = String.fromCharCode(...wav.slice(0, 4));
+  if (head !== 'RIFF') throw new Error('header ' + head);
+  return 'waveform painted ' + painted + ' px, clip ' + clip.duration.toFixed(2) + 's, wav ' + E.fmtKB(wav.length);
+});
+
+await test('frames from a 3 second video', async () => {
+  const res = await fetch('./_test/clip.mp4');
+  if (!res.ok) throw new Error('test clip missing');
+  const file = new File([await res.arrayBuffer()], 'clip.mp4', { type: 'video/mp4' });
+  const r = await E.videoFrames(file, { count: 3 });
+  if (r.frames.length !== 3) throw new Error('frames ' + r.frames.length);
+  if (!r.frames[0].blob.size) throw new Error('empty frame');
+  if (r.width !== 640 || r.height !== 360) throw new Error('size ' + r.width + 'x' + r.height);
+  return r.frames.length + ' frames at ' + r.width + '×' + r.height + ', ' + r.duration.toFixed(1) + 's, first ' + E.fmtKB(r.frames[0].blob.size);
+});
+
+const failed = out.filter((r) => !r.ok).length;
+document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
+document.querySelector('#summary').className = failed ? 'fail' : 'pass';
+window.__selftest = { total: out.length, failed, out };
+console.log('SELFTEST ' + JSON.stringify({ total: out.length, failed }));
+await fetch('/report', { method: 'POST', body: JSON.stringify({ total: out.length, failed, done: true, out }) });

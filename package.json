@@ -6,7 +6,8 @@
   "scripts": {
     "check": "node --check dist/app.js",
     "start": "python -m http.server 8080 --directory dist",
-    "build": "node scripts/vendor.mjs && npm run check"
+    "build": "node scripts/vendor.mjs && npm run check",
+    "pages": "node scripts/build-pages.mjs"
   },
   "dependencies": {
     "fflate": "0.8.3",
