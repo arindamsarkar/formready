@@ -91,3 +91,13 @@
 .livecell strong { font-size: 20px; line-height: 1.1; color: var(--ink, #1c2024); }
 .livecell .fine { font-size: 11.5px; color: var(--muted, #667); }
 @media (max-width: 480px) { .livebox { grid-template-columns: repeat(2, 1fr); } .livecell strong { font-size: 17px; } }
+
+.liveblock { grid-column: 1 / -1; padding: 14px 16px; border: 1px solid var(--line, #e3e6ea); border-radius: 10px; background: var(--paper, #fff); font-size: 14px; line-height: 1.55; overflow-wrap: break-word; }
+.liveblock h1, .liveblock h2, .liveblock h3 { margin: 10px 0 6px; line-height: 1.25; }
+.liveblock h1 { font-size: 22px; } .liveblock h2 { font-size: 18px; } .liveblock h3 { font-size: 16px; }
+.liveblock p { margin: 0 0 8px; }
+.liveblock ul, .liveblock ol { margin: 0 0 8px 20px; }
+.liveblock code { font: 12.5px ui-monospace, Menlo, monospace; background: #f2f4f6; padding: 1px 4px; border-radius: 4px; }
+.liveblock pre { background: #f2f4f6; padding: 10px; border-radius: 8px; overflow: auto; }
+.liveblock blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 3px solid var(--teal, #087f70); color: #4a5560; }
+.liveblock img { max-width: 100%; height: auto; }

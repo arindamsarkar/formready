@@ -425,6 +425,7 @@ function render() {
         const rows = tool.live(ta.value) || [];
         live.innerHTML = '';
         for (const r of rows) {
+          if (r.html) { const block = el('div', 'liveblock'); block.innerHTML = r.value; live.append(block); continue; }
           const cell = el('div', 'livecell');
           cell.append(el('strong', null, String(r.value)), el('span', 'fine', r.label));
           live.append(cell);
@@ -433,6 +434,14 @@ function render() {
       ta.addEventListener('input', paint);
       paint();
       panel.append(live);
+    }
+  }
+  if (tool.textPair) {
+    for (const idx of [1, 2]) {
+      const box = el('label', 'field widefield');
+      box.append(el('span', null, tool.textPair[idx - 1] || (idx === 1 ? 'First text' : 'Second text')));
+      const ta = el('textarea'); ta.name = 'text' + idx; ta.rows = 5; ta.placeholder = tool.textPlaceholder || '';
+      box.append(ta); panel.append(box);
     }
   }
   if (tool.custom === 'crop') { const c = el('div'); panel.append(c); mountCrop(c); }
@@ -472,13 +481,17 @@ async function doRun(tool) {
   const status = $('#status'), results = $('#results');
   results.innerHTML = '';
   if (tool.slots && !tool.alsoFiles) { if (!Object.keys(state.slots).length) { status.textContent = t('noFiles'); return; } }
-  else if (!tool.textInput && !state.files.length) { status.textContent = t('noFiles'); return; }
+  else if (!tool.textInput && !tool.textPair && !tool.noFiles && !state.files.length) { status.textContent = t('noFiles'); return; }
   const opts = {};
   for (const f of tool.fields || []) {
     const input = document.querySelector('[name="' + f.name + '"]'); if (!input) continue;
     opts[f.name] = f.type === 'check' ? input.checked : input.value;
   }
   if (tool.textInput) { const ta = document.querySelector('[name=text]'); opts.text = ta ? ta.value : ''; }
+  if (tool.textPair) {
+    const t1 = document.querySelector('[name=text1]'), t2 = document.querySelector('[name=text2]');
+    opts.text1 = t1 ? t1.value : ''; opts.text2 = t2 ? t2.value : '';
+  }
   if (tool.custom === 'crop') opts.cropRect = state.cropRect;
   if (tool.custom === 'redact') opts.boxes = state.boxes || [];
   if (tool.custom === 'pdfredact') opts.boxes = state.pdfBoxes || [];

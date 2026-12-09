@@ -951,6 +951,83 @@ await test('counters give characters, words, paragraphs and times', async () => 
   return '9 words, 3 sentences, 2 paragraphs, unique words and empty text all correct';
 });
 
+
+await test('markdown turns into a page', async () => {
+  const md = '# Title\n\nSome **bold** and *soft* text with a [link](https://example.com).\n\n- one\n- two\n\n> quoted\n\n```\ncode line\n```\n\n---';
+  const html = E.mdToHtml(md);
+  for (const want of ['<h1>Title</h1>', '<strong>bold</strong>', '<em>soft</em>', '<a href="https://example.com">link</a>', '<ul>', '<li>one</li>', '<blockquote>quoted</blockquote>', '<pre><code>code line</code></pre>', '<hr>']) {
+    if (!html.includes(want)) throw new Error('missing ' + want + ' in ' + html);
+  }
+  if (/<script/i.test(E.mdToHtml('<script>alert(1)</script>'))) throw new Error('script not escaped');
+  return 'headings, bold, italic, links, lists, quotes, code and rules all render';
+});
+
+await test('html comes back as markdown and plain text', async () => {
+  const html = '<h2>Steps</h2><p>Use <strong>care</strong> and <a href="https://ssc.gov.in">the notice</a>.</p><ul><li>first</li><li>second</li></ul>';
+  const md = E.htmlToMd(html);
+  for (const want of ['## Steps', '**care**', '[the notice](https://ssc.gov.in)', '- first']) {
+    if (!md.includes(want)) throw new Error('markdown missing ' + want + ' in ' + md);
+  }
+  const txt = E.stripHtml(html);
+  if (/[<>]/.test(txt)) throw new Error('tags left in plain text: ' + txt);
+  if (!txt.includes('Steps') || !txt.includes('the notice')) throw new Error('words lost: ' + txt);
+  return 'headings, bold, links and lists survive the trip back';
+});
+
+await test('contents list and link list come out of markdown', async () => {
+  const md = '# One\n\ntext\n\n## Two words\n\n[first](https://a.example) and https://b.example';
+  const toc = E.mdToc(md);
+  if (!toc.includes('- [One](#one)')) throw new Error('toc wrong: ' + toc);
+  if (!toc.includes('  - [Two words](#two-words)')) throw new Error('nested toc wrong: ' + toc);
+  const links = E.mdLinks(md);
+  if (links.length !== 2) throw new Error('links ' + JSON.stringify(links));
+  if (links[0].url !== 'https://a.example' || links[0].text !== 'first') throw new Error('link text wrong');
+  const fromHtml = E.htmlLinks('<p><a href="https://a.example">first</a> and <a href="https://b.example">second</a></p>');
+  if (fromHtml.length !== 2 || fromHtml[1].text !== 'second' || /[<>"]/.test(fromHtml[1].url)) throw new Error('html links wrong: ' + JSON.stringify(fromHtml));
+  return '2 headings nested, 2 links found';
+});
+
+await test('cleanup modes change only what they should', async () => {
+  const smart = E.smartQuotes('He said "it\'s fine" -- really...');
+  if (!smart.includes('\u201c') || !smart.includes('\u2019') || !smart.includes('\u2013') || !smart.includes('\u2026')) throw new Error('smart quotes: ' + smart);
+  const back = E.straightQuotes(smart);
+  if (back !== 'He said "it\'s fine" - really...') throw new Error('straight back: ' + back);
+  const spaced = E.tidySpaces('a  b\t\tc   \n\n\n\nd');
+  if (spaced !== 'a b c\n\nd') throw new Error('spaces: ' + JSON.stringify(spaced));
+  const invisible = E.stripInvisible('a\u200bb\u00a0c');
+  if (invisible !== 'ab c') throw new Error('invisible: ' + JSON.stringify(invisible));
+  const shown = E.showWhitespace('a b\tc');
+  if (!shown.includes('\u00b7') || !shown.includes('\u21e5') || !shown.includes('\u00b6')) throw new Error('shown: ' + shown);
+  if (E.slugify('SSC GD 2026 Notice (PDF)!') !== 'ssc-gd-2026-notice-pdf') throw new Error('slug: ' + E.slugify('SSC GD 2026 Notice (PDF)!'));
+  return 'quotes both ways, spaces, invisible characters, visible spaces and slug all correct';
+});
+
+await test('dummy text and repetition finders', async () => {
+  const lorem = E.loremIpsum({ paragraphs: 2, sentences: 3 });
+  if (!lorem.startsWith('Lorem ipsum')) throw new Error('does not start with lorem ipsum');
+  if (lorem.slice(0, 80).toLowerCase().split('lorem ipsum').length > 2) throw new Error('opening words repeated: ' + lorem.slice(0, 80));
+  if (E.textStats(lorem).paragraphs !== 2) throw new Error('paragraph count ' + E.textStats(lorem).paragraphs);
+  const words = E.duplicateWords('the form form needs a photo and a photo and a signature');
+  const photo = words.find(([w]) => w === 'photo');
+  if (!photo || photo[1] !== 2) throw new Error('dupes ' + JSON.stringify(words));
+  const phrases = E.repeatedPhrases('apply online and apply online again and apply online', 2);
+  if (!phrases.some(([p]) => p === 'apply online')) throw new Error('phrases ' + JSON.stringify(phrases));
+  return 'dummy text is 2 paragraphs, repeated words and phrases found';
+});
+
+await test('two texts compare line by line', async () => {
+  const rows = E.textDiff('a\nb\nc', 'a\nB\nc\nd');
+  const added = rows.filter((r) => r.type === 'add').map((r) => r.text);
+  const removed = rows.filter((r) => r.type === 'del').map((r) => r.text);
+  if (added.join(',') !== 'B,d') throw new Error('added ' + added);
+  if (removed.join(',') !== 'b') throw new Error('removed ' + removed);
+  const report = E.diffReport(rows);
+  if (!/1 line\(s\) removed/.test(report) || !/\+ B/.test(report) || !/- b/.test(report)) throw new Error('report ' + report);
+  const same = E.textDiff('same\ntext', 'same\ntext');
+  if (!E.diffReport(same).includes('the same, line for line')) throw new Error('identical texts not detected');
+  return 'additions, removals and identical texts all read right';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

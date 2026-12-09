@@ -2286,6 +2286,267 @@ export function lineOps(text, { mode = 'none', width = 0 } = {}) {
   return out.join('\n');
 }
 
+/* ---------- markdown and text cleanup (B8) ---------- */
+
+export function slugify(text) {
+  return String(text == null ? '' : text)
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'section';
+}
+
+/* a small markdown reader: headings, lists, quotes, code, rules, links, bold, italics */
+export function mdToHtml(md) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+  const lines = String(md == null ? '' : md).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let i = 0, list = null;
+  const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++; closeList(); out.push('<pre><code>' + esc(buf.join('\n')) + '</code></pre>'); continue;
+    }
+    if (!line.trim()) { closeList(); i++; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { closeList(); out.push('<h' + h[1].length + '>' + inline(h[2]) + '</h' + h[1].length + '>'); i++; continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\S]*$/.test(line) && line.replace(/[\s\-*_]/g, '') === '') { closeList(); out.push('<hr>'); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      closeList(); const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
+      out.push('<blockquote>' + inline(buf.join(' ')) + '</blockquote>'); continue;
+    }
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/), ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul || ol) {
+      const want = ul ? 'ul' : 'ol';
+      if (list !== want) { closeList(); out.push('<' + want + '>'); list = want; }
+      out.push('<li>' + inline((ul || ol)[1]) + '</li>'); i++; continue;
+    }
+    closeList();
+    const buf = [line]; i++;
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*[-*+]\s|\s*\d+[.)]\s)/.test(lines[i])) buf.push(lines[i++]);
+    out.push('<p>' + inline(buf.join(' ')) + '</p>');
+  }
+  closeList();
+  return out.join('\n') + '\n';
+}
+
+function htmlDoc(html) {
+  const doc = new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html');
+  doc.querySelectorAll('script,style,noscript').forEach((n) => n.remove());
+  return doc;
+}
+
+/* web page markup back to markdown */
+export function htmlToMd(html) {
+  const doc = htmlDoc(html);
+  const walk = (node) => {
+    let s = '';
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) { s += child.nodeValue.replace(/\s+/g, ' '); continue; }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName.toLowerCase();
+      const inner = walk(child);
+      if (/^h[1-6]$/.test(tag)) s += '\n\n' + '#'.repeat(Number(tag[1])) + ' ' + inner.trim() + '\n\n';
+      else if (tag === 'p' || tag === 'div' || tag === 'section' || tag === 'article') s += '\n\n' + inner.trim() + '\n\n';
+      else if (tag === 'br') s += '  \n';
+      else if (tag === 'strong' || tag === 'b') s += '**' + inner.trim() + '**';
+      else if (tag === 'em' || tag === 'i') s += '*' + inner.trim() + '*';
+      else if (tag === 'code' && (!child.parentNode || child.parentNode.tagName.toLowerCase() !== 'pre')) s += '`' + inner.trim() + '`';
+      else if (tag === 'pre') s += '\n\n```\n' + child.textContent.replace(/\n+$/, '') + '\n```\n\n';
+      else if (tag === 'a') s += '[' + inner.trim() + '](' + (child.getAttribute('href') || '') + ')';
+      else if (tag === 'img') s += '![' + (child.getAttribute('alt') || '') + '](' + (child.getAttribute('src') || '') + ')';
+      else if (tag === 'li') s += '- ' + inner.trim() + '\n';
+      else if (tag === 'ul' || tag === 'ol') s += '\n\n' + inner.trim() + '\n\n';
+      else if (tag === 'blockquote') s += '\n\n> ' + inner.trim().replace(/\n/g, '\n> ') + '\n\n';
+      else if (tag === 'hr') s += '\n\n---\n\n';
+      else if (tag === 'td' || tag === 'th') s += inner.trim() + ' | ';
+      else if (tag === 'tr') s += '\n| ' + inner.trim();
+      else s += inner;
+    }
+    return s;
+  };
+  return walk(doc.body).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+/* just the words from a web page, no tags */
+export function stripHtml(html) {
+  const doc = htmlDoc(html);
+  doc.querySelectorAll('br,p,div,li,h1,h2,h3,h4,h5,h6,tr,blockquote,pre,section,article').forEach((n) => n.append('\n'));
+  return doc.body.textContent.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+/* a clickable contents list built from the headings */
+export function mdToc(md) {
+  const items = [];
+  for (const line of String(md == null ? '' : md).split('\n')) {
+    const m = line.match(/^(#{1,6})\s+(.*)$/);
+    if (m) items.push({ level: m[1].length, text: m[2].trim() });
+  }
+  if (!items.length) return '';
+  const base = items.reduce((a, b) => Math.min(a, b.level), 6);
+  return items.map((it) => '  '.repeat(Math.max(0, it.level - base)) + '- [' + it.text + '](#' + slugify(it.text) + ')').join('\n') + '\n';
+}
+
+/* every link in the text, markdown style or plain */
+export function mdLinks(md) {
+  const t = String(md == null ? '' : md);
+  const seen = new Set(); const rows = [];
+  for (const m of t.matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    if (seen.has(m[2])) continue; seen.add(m[2]); rows.push({ text: m[1].trim() || m[2], url: m[2] });
+  }
+  for (const m of t.matchAll(/(?<![(<\w])(https?:\/\/[^\s)>\]]+)/g)) {
+    if (seen.has(m[1])) continue; seen.add(m[1]); rows.push({ text: '', url: m[1] });
+  }
+  return rows;
+}
+
+/* the links on a page, taken from the markup rather than guessed with a pattern */
+export function htmlLinks(html) {
+  const doc = htmlDoc(html);
+  const rows = [];
+  const seen = new Set();
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const url = a.getAttribute('href').trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    rows.push({ text: a.textContent.replace(/\s+/g, ' ').trim(), url });
+  }
+  return rows;
+}
+
+/* typographic quotes and dashes in, or back out again */
+export function smartQuotes(text) {
+  return String(text == null ? '' : text)
+    .replace(/(^|[\s([{])"/g, '$1\u201c').replace(/"/g, '\u201d')
+    .replace(/(^|[\s([{])'/g, '$1\u2018').replace(/'/g, '\u2019')
+    .replace(/---/g, '\u2014').replace(/--/g, '\u2013').replace(/\.\.\./g, '\u2026');
+}
+
+export function straightQuotes(text) {
+  return String(text == null ? '' : text)
+    .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
+    .replace(/[\u201c\u201d\u201e\u201f\u2033]/g, '"')
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/\u2026/g, '...');
+}
+
+/* tidy spacing without touching the words */
+export function tidySpaces(text, { removeBreaks = false } = {}) {
+  let t = String(text == null ? '' : text).replace(/\u00a0/g, ' ');
+  t = t.split('\n').map((l) => l.replace(/[ \t]+/g, ' ').replace(/^ | $/g, '')).join('\n');
+  t = t.replace(/\n{3,}/g, '\n\n');
+  if (removeBreaks) t = t.replace(/\n+/g, ' ').replace(/ {2,}/g, ' ');
+  return t;
+}
+
+/* invisible characters people paste in from the web */
+export function stripInvisible(text) {
+  return String(text == null ? '' : text)
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad\u180e]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(/\u00a0/g, ' ');
+}
+
+/* spaces and tabs made visible so a layout problem can be seen */
+export function showWhitespace(text) {
+  return String(text == null ? '' : text)
+    .replace(/\t/g, '\u21e5')
+    .replace(/\u00a0/g, '\u2423')
+    .replace(/ /g, '\u00b7')
+    .replace(/$/gm, '\u00b6');
+}
+
+const LOREM_WORDS = ('lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ' +
+  'enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in reprehenderit ' +
+  'voluptate velit esse cillum eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui officia deserunt ' +
+  'mollit anim id est laborum').split(' ');
+
+export function loremIpsum({ paragraphs = 3, sentences = 4, startWithLorem = true } = {}) {
+  const pcount = Math.max(1, Math.min(20, Number(paragraphs) || 3));
+  const scount = Math.max(1, Math.min(20, Number(sentences) || 4));
+  let n = startWithLorem ? 5 : 0; // skip the opening words so the first sentence does not repeat them
+  const word = () => LOREM_WORDS[n++ % LOREM_WORDS.length];
+  const sentence = () => {
+    const len = 6 + Math.floor(Math.random() * 8);
+    const words = Array.from({ length: len }, word);
+    const s = words.join(' ');
+    return s.charAt(0).toUpperCase() + s.slice(1) + '.';
+  };
+  const blocks = [];
+  for (let p = 0; p < pcount; p++) {
+    const ss = Array.from({ length: scount }, sentence);
+    if (p === 0 && startWithLorem) ss[0] = 'Lorem ipsum dolor sit amet, ' + ss[0].charAt(0).toLowerCase() + ss[0].slice(1);
+    blocks.push(ss.join(' '));
+  }
+  return blocks.join('\n\n') + '\n';
+}
+
+/* words used more than once, commonest first */
+export function duplicateWords(text, limit = 40) {
+  const counts = new Map();
+  for (const w of (String(text == null ? '' : text).toLowerCase().match(/[\p{L}\p{N}'\u0900-\u097f]+/gu) || [])) {
+    if (w.length < 3) continue;
+    counts.set(w, (counts.get(w) || 0) + 1);
+  }
+  return [...counts.entries()].filter(([, c]) => c > 1).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit);
+}
+
+/* phrases of a few words that keep coming back */
+export function repeatedPhrases(text, size = 3, limit = 30) {
+  const words = (String(text == null ? '' : text).toLowerCase().match(/[\p{L}\p{N}'\u0900-\u097f]+/gu) || []);
+  const counts = new Map();
+  for (let i = 0; i + size <= words.length; i++) {
+    const phrase = words.slice(i, i + size).join(' ');
+    counts.set(phrase, (counts.get(phrase) || 0) + 1);
+  }
+  return [...counts.entries()].filter(([, c]) => c > 1).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit);
+}
+
+/* line by line comparison of two texts */
+export function textDiff(a, b) {
+  const A = String(a == null ? '' : a).replace(/\r\n?/g, '\n').split('\n');
+  const B = String(b == null ? '' : b).replace(/\r\n?/g, '\n').split('\n');
+  const n = A.length, m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const rows = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { rows.push({ type: 'same', text: A[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { rows.push({ type: 'del', text: A[i] }); i++; }
+    else { rows.push({ type: 'add', text: B[j] }); j++; }
+  }
+  while (i < n) rows.push({ type: 'del', text: A[i++] });
+  while (j < m) rows.push({ type: 'add', text: B[j++] });
+  return rows;
+}
+
+export function diffReport(rows) {
+  const added = rows.filter((r) => r.type === 'add').length;
+  const removed = rows.filter((r) => r.type === 'del').length;
+  const head = added + removed === 0
+    ? 'The two texts are the same, line for line.\n'
+    : added + ' line(s) added, ' + removed + ' line(s) removed.\n';
+  const body = rows.map((r) => (r.type === 'same' ? '  ' : r.type === 'add' ? '+ ' : '- ') + r.text).join('\n');
+  return head + '\n' + body + '\n';
+}
+
 export function renameFiles(files, { pattern = '{name}', start = 1, pad = 3 } = {}) {
   return files.map((f, i) => {
     const n = String(start + i).padStart(pad, '0');

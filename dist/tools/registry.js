@@ -1392,6 +1392,153 @@ export const tools = [
       return [out('text-counts.txt', blob, st.words + (st.words === 1 ? ' word' : ' words') + ' · ' + E.fmtKB(blob.size))];
     },
   },
+  {
+    slug: 'markdown-studio', cat: 'text', name: 'Write markdown and see the page', nameBn: 'মার্কডাউন লিখে পেজ দেখুন', nameHi: 'मार्कडाउन लिखें और पेज देखें',
+    desc: 'Type markdown and the finished page appears underneath as you go. Save the result as a ready HTML page.',
+    descBn: 'মার্কডাউন লিখলে নিচেই তৈরি পেজ দেখা যায়। ফলাফল তৈরি HTML পেজ হিসেবে সেভ করুন।',
+    descHi: 'मार्कडाउन लिखते ही नीचे तैयार पेज दिखता है। नतीजा तैयार HTML पेज के रूप में सेव करें।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your markdown',
+    textPlaceholder: '# Heading\n\nSome **bold** text and a [link](https://example.com).\n\n- one\n- two',
+    fields: [],
+    live: (text) => [{ label: 'Live preview', value: text.trim() ? E.mdToHtml(text) : '<p class="fine">Nothing typed yet.</p>', html: true }],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Type some markdown first.');
+      const body = E.mdToHtml(src);
+      const first = (src.match(/^#\s+(.+)$/m) || [])[1] || 'Markdown page';
+      const title = first.replace(/[<>&"]/g, '');
+      const page = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>'
+        + title + '</title>\n<style>\nbody{font:16px/1.65 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:44rem;margin:2.5rem auto;padding:0 1.1rem;color:#1c2024}\nh1,h2,h3{line-height:1.25}\npre{background:#f4f6f8;padding:12px;border-radius:8px;overflow:auto}\ncode{font-family:ui-monospace,Menlo,monospace;font-size:.92em}\nblockquote{border-left:3px solid #087f70;margin:0;padding-left:14px;color:#4a5560}\nimg{max-width:100%;height:auto}\n</style>\n</head>\n<body>\n'
+        + body + '</body>\n</html>\n';
+      const blob = E.toBlob(new TextEncoder().encode(page), 'text/html');
+      return [out('page.html', blob, E.textStats(src).words + ' words of markdown · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'html-to-markdown', cat: 'text', name: 'Turn a web page into Markdown or plain text', nameBn: 'ওয়েব পেজকে মার্কডাউন বা সাধারণ লেখায়', nameHi: 'वेब पेज को मार्कडाउन या सादे टेक्स्ट में',
+    desc: 'Paste page source or a copied article and get clean Markdown, a list of its links, a contents list from its headings, or just the words with no tags.',
+    descBn: 'পেজের সোর্স পেস্ট করুন, পান পরিষ্কার মার্কডাউন, লিংকের তালিকা, শিরোনামের সূচি, বা ট্যাগ ছাড়া শুধু লেখা।',
+    descHi: 'पेज का सोर्स पेस्ट करें, पाएँ साफ़ मार्कडाउन, लिंक की सूची, शीर्षकों की विषय-सूची, या बिना टैग सिर्फ़ टेक्स्ट।',
+    accept: 'text/plain,text/html', multiple: false, noFiles: true, textInput: 'Paste the HTML or markdown',
+    textPlaceholder: '<h1>Title</h1><p>Some text with a <a href="https://example.com">link</a>.</p>',
+    fields: [
+      { name: 'mode', label: 'Give me', type: 'select', value: 'markdown', options: [
+        { v: 'markdown', label: 'Markdown from this HTML' }, { v: 'text', label: 'Plain text, no tags' },
+        { v: 'links', label: 'A list of the links' }, { v: 'toc', label: 'A contents list from the headings' },
+      ] },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Paste some HTML or markdown first.');
+      if (opts.mode === 'markdown') {
+        const md = E.htmlToMd(src);
+        if (!md.trim()) throw new Error('No text came out of that HTML.');
+        const blob = E.toBlob(new TextEncoder().encode(md), 'text/markdown');
+        return [out('page.md', blob, E.textStats(md).words + ' words · ' + E.fmtKB(blob.size))];
+      }
+      if (opts.mode === 'text') {
+        const txt = E.stripHtml(src);
+        if (!txt.trim()) throw new Error('No text came out of that HTML.');
+        const blob = E.toBlob(new TextEncoder().encode(txt), 'text/plain');
+        return [out('page-text.txt', blob, E.textStats(txt).words + ' words · ' + E.fmtKB(blob.size))];
+      }
+      if (opts.mode === 'links') {
+        const rows = src.includes('<') ? E.htmlLinks(src) : E.mdLinks(src);
+        if (!rows.length) throw new Error('No links found in this text.');
+        const body = rows.map((r) => (r.text ? r.text + ' - ' : '') + r.url).join('\n') + '\n';
+        const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+        return [out('links.txt', blob, rows.length + (rows.length === 1 ? ' link' : ' links') + ' found')];
+      }
+      const toc = E.mdToc(src);
+      if (!toc.trim()) throw new Error('No markdown headings found. Headings start with #.');
+      const blob = E.toBlob(new TextEncoder().encode(toc), 'text/plain');
+      const n = toc.trim().split('\n').length;
+      return [out('contents.md', blob, n + (n === 1 ? ' heading' : ' headings') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'text-cleanup', cat: 'text', name: 'Clean up and inspect text', nameBn: 'লেখা পরিষ্কার ও পরীক্ষা করুন', nameHi: 'टेक्स्ट साफ़ करें और जाँचें',
+    desc: 'Curly quotes in or out, double spaces squeezed, invisible characters stripped, spaces made visible, a web address slug, repeated words and phrases found.',
+    descBn: 'বাঁকা কোটেশন, বাড়তি স্পেস, অদৃশ্য অক্ষর, দৃশ্যমান স্পেস, স্লাগ, বারবার আসা শব্দ ও বাক্যাংশ।',
+    descHi: 'घुमावदार कोट, अतिरिक्त स्पेस, अदृश्य अक्षर, दिखते स्पेस, स्लग, बार-बार आने वाले शब्द और वाक्यांश।',
+    accept: 'text/plain', multiple: false, noFiles: true, textInput: 'Your text',
+    textPlaceholder: 'paste the text you want to tidy',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', value: 'smart', options: [
+        { v: 'smart', label: 'Use curly quotes and dashes' }, { v: 'straight', label: 'Use plain quotes and dashes' },
+        { v: 'spaces', label: 'Squeeze double spaces' }, { v: 'oneLine', label: 'Join everything into one line' },
+        { v: 'invisible', label: 'Remove invisible characters' }, { v: 'show', label: 'Show the spaces and line ends' },
+        { v: 'slug', label: 'Make a web address slug' }, { v: 'dupes', label: 'Find words used more than once' },
+        { v: 'phrases', label: 'Find phrases that repeat' },
+      ] },
+      { name: 'size', label: 'Phrase length (words)', type: 'number', value: 3, min: 2, max: 8 },
+    ],
+    async run({ opts }) {
+      const src = opts.text || '';
+      if (!src.trim()) throw new Error('Paste some text first.');
+      let body, name, note;
+      if (opts.mode === 'smart') { name = 'curly-quotes.txt'; body = E.smartQuotes(src); note = 'quotes and dashes made typographic'; }
+      else if (opts.mode === 'straight') { name = 'plain-quotes.txt'; body = E.straightQuotes(src); note = 'quotes and dashes made plain'; }
+      else if (opts.mode === 'spaces') { name = 'tidied.txt'; body = E.tidySpaces(src); note = 'double spaces squeezed'; }
+      else if (opts.mode === 'oneLine') { name = 'one-line.txt'; body = E.tidySpaces(src, { removeBreaks: true }) + '\n'; note = 'line breaks removed'; }
+      else if (opts.mode === 'invisible') { name = 'cleaned.txt'; body = E.stripInvisible(src); note = 'invisible characters removed'; }
+      else if (opts.mode === 'show') { name = 'whitespace.txt'; body = E.showWhitespace(src); note = 'spaces shown as dots, line ends as paragraph marks'; }
+      else if (opts.mode === 'slug') { name = 'slug.txt'; body = E.slugify(src) + '\n'; note = 'ready to use in a link'; }
+      else if (opts.mode === 'dupes') {
+        const rows = E.duplicateWords(src);
+        if (!rows.length) throw new Error('No word appears more than once in this text.');
+        name = 'repeated-words.txt';
+        body = rows.map(([w, c]) => w + ' - ' + c + ' times').join('\n') + '\n';
+        note = rows.length + ' repeated word(s)';
+      } else {
+        const rows = E.repeatedPhrases(src, Number(opts.size) || 3);
+        if (!rows.length) throw new Error('No phrase repeats in this text.');
+        name = 'repeated-phrases.txt';
+        body = rows.map(([p, c]) => '"' + p + '" - ' + c + ' times').join('\n') + '\n';
+        note = rows.length + ' repeated phrase(s) of ' + (Number(opts.size) || 3) + ' words';
+      }
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out(name, blob, note + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'lorem-ipsum', cat: 'text', name: 'Dummy text for a layout', nameBn: 'লেআউটের জন্য নকল লেখা', nameHi: 'लेआउट के लिए नकली टेक्स्ट',
+    desc: 'Placeholder paragraphs in Latin, the right length for testing a page or a form without real content.',
+    descBn: 'পেজ বা ফর্ম পরীক্ষার জন্য সঠিক দৈর্ঘ্যের ল্যাটিন নকল প্যারা।',
+    descHi: 'पेज या फ़ॉर्म जाँचने के लिए सही लंबाई का लैटिन नकली पैराग्राफ़।',
+    accept: 'text/plain', multiple: false, noFiles: true,
+    fields: [
+      { name: 'paragraphs', label: 'Paragraphs', type: 'number', value: 3, min: 1, max: 20 },
+      { name: 'sentences', label: 'Sentences in each', type: 'number', value: 4, min: 1, max: 20 },
+      { name: 'start', label: 'Start with "Lorem ipsum"', type: 'check', value: true },
+    ],
+    async run({ opts }) {
+      const text = E.loremIpsum({ paragraphs: Number(opts.paragraphs) || 3, sentences: Number(opts.sentences) || 4, startWithLorem: !!opts.start });
+      const blob = E.toBlob(new TextEncoder().encode(text), 'text/plain');
+      const st = E.textStats(text);
+      return [out('dummy-text.txt', blob, st.words + ' words · ' + st.paragraphs + ' paragraphs · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'text-diff', cat: 'text', name: 'Compare two pieces of text', nameBn: 'দুই লেখা মিলিয়ে দেখুন', nameHi: 'दो टेक्स्ट की तुलना करें',
+    desc: 'Paste an old version and a new one and see exactly which lines were added and which were taken out.',
+    descBn: 'পুরনো আর নতুন লেখা পেস্ট করুন, দেখুন কোন লাইন যোগ হয়েছে আর কোনটা গেছে।',
+    descHi: 'पुराना और नया टेक्स्ट पेस्ट करें, देखें कौन सी पंक्ति जुड़ी और कौन हटी।',
+    accept: 'text/plain', multiple: false, noFiles: true,
+    textPair: ['The old text', 'The new text'],
+    textPlaceholder: 'paste here',
+    fields: [],
+    async run({ opts }) {
+      const a = opts.text1 || '', b = opts.text2 || '';
+      if (!a.trim() && !b.trim()) throw new Error('Paste the old text and the new text first.');
+      const rows = E.textDiff(a, b);
+      const added = rows.filter((r) => r.type === 'add').length;
+      const removed = rows.filter((r) => r.type === 'del').length;
+      const body = E.diffReport(rows);
+      const blob = E.toBlob(new TextEncoder().encode(body), 'text/plain');
+      return [out('differences.txt', blob, (added + removed === 0 ? 'no differences' : added + ' added, ' + removed + ' removed') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
   /* ---------------- EVERYDAY (B4) ---------------- */
   {
     slug: 'password', cat: 'utilities', name: 'Make a password', nameBn: 'পাসওয়ার্ড বানান', nameHi: 'पासवर्ड बनाएँ',
