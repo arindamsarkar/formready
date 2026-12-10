@@ -74,3 +74,13 @@ $('#demo').onclick=async()=>{if(busy)return;const batch=[];for(let i=1;i<=20;i++
     if (h) h.classList.toggle('stuck', window.scrollY > 12);
   }, { passive: true });
 })();
+
+/* ---- theme preview: ?theme=a|b|c loads a design direction on top ---- */
+(() => {
+  const th = new URLSearchParams(location.search).get('theme');
+  if (!th || !/^[abc]$/.test(th)) return;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = (location.pathname.includes('/tools/') ? '../' : '') + 'theme-' + th + '.css';
+  document.head.append(l);
+})();

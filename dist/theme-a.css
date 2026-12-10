@@ -1,0 +1,33 @@
+/* Direction A: Ink and lime. Dark frame, electric accent, heavy type, flat sharp cards. */
+:root{--ink:#10161b;--muted:#5d6b74;--teal:#12202b;--line:#d5dcd9;--paper:#ffffff;--bg:#f2f4f3}
+body{background:#f2f4f3;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:#10161b;border-bottom:0;height:76px}
+header .brand{color:#fff}
+header .logo{background:#c9f96a;color:#10161b}
+header .beta{background:#22303c;color:#c9f96a}
+header .headright{color:#9fb0bb}
+header .headright a{color:#c9f96a}
+header select{background:#1a2530;color:#e8f0f4;border-color:#2b3a46}
+h1{font-weight:900;letter-spacing:-2px;font-size:44px}
+.eyebrow{color:#7a8b96;letter-spacing:3px}
+.intro p{color:#5d6b74;font-size:16px}
+.pill{background:#10161b;color:#c9f96a;border:0}
+.steps b{border-radius:4px;border-color:#c3ccc8}
+.steps .active b{background:#c9f96a;color:#10161b;border-color:#c9f96a}
+.drop{background:#fff;border:2px solid #10161b;border-radius:6px}
+.drop:hover{background:#fbfff2;border-color:#10161b}
+.uploadicon{border-radius:6px;border:2px solid #10161b;color:#10161b;background:#c9f96a}
+.primary{background:#10161b;color:#fff;border-radius:6px}
+.primary:hover:not(:disabled){filter:none;background:#1c2b36}
+.secondary{background:#fff;border:2px solid #10161b;color:#10161b;border-radius:6px}
+.settings,.empty,.file,.result{border:2px solid #10161b;border-radius:6px;box-shadow:4px 4px 0 #d8e2dd}
+.settings:hover,.file:hover,.result:hover{box-shadow:6px 6px 0 #c9f96a;transform:translate(-1px,-1px)}
+.sectiontitle{font-weight:800;letter-spacing:-.3px}
+.quickcard{border:2px solid #10161b;border-radius:6px;box-shadow:4px 4px 0 #d8e2dd}
+.quickcard:hover{box-shadow:6px 6px 0 #c9f96a;transform:translate(-1px,-1px)}
+.quickcard strong{font-size:14px;font-weight:800}
+#nav{border:2px solid #10161b;border-radius:6px}
+.navlink.active{background:#10161b;color:#c9f96a}
+.navcat{color:#10161b;font-weight:800}
+.badge{background:#c9f96a;color:#10161b}
+footer{border-top:2px solid #10161b;color:#5d6b74}

@@ -1,0 +1,27 @@
+/* Direction B: Paper and ink. Warm cream, maroon accent, serif headings, soft cards. */
+:root{--ink:#2a211a;--muted:#7a6a5c;--teal:#8c2f39;--line:#e6dccd;--paper:#fffdf8;--bg:#faf6ee}
+body{background:#faf6ee;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:#fffdf8;border-bottom:1px solid #e6dccd}
+header .logo{background:#8c2f39;border-radius:50%}
+header .beta{background:#f3e3d6;color:#8c2f39}
+h1{font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:600;letter-spacing:-.6px;font-size:42px}
+.eyebrow{color:#8c2f39;letter-spacing:2.5px;font-weight:700}
+.intro p{color:#7a6a5c;font-size:16px}
+.pill{background:#f3e3d6;color:#8c2f39;border-color:#e9d3c0}
+.steps .active b{background:#8c2f39;color:#fff;border-color:#8c2f39}
+.steps .active{color:#8c2f39}
+.drop{background:#fffdf8;border:1.5px dashed #c9b49a;border-radius:16px}
+.drop:hover{border-color:#8c2f39;background:#fffaf2}
+.uploadicon{background:#fff;border-color:#e9d3c0;color:#8c2f39;border-radius:14px}
+.primary{background:#8c2f39;border-radius:10px;box-shadow:0 6px 16px rgba(140,47,57,.18)}
+.primary:hover:not(:disabled){background:#7a2731;filter:none}
+.secondary{background:#fffdf8;border-color:#e0d0bc;color:#8c2f39;border-radius:10px}
+.settings,.empty,.file,.result{border:1px solid #ecdfcd;border-radius:16px;box-shadow:0 10px 26px rgba(90,64,42,.06)}
+.settings:hover,.file:hover,.result:hover{box-shadow:0 16px 34px rgba(90,64,42,.12)}
+h2,.sectiontitle{font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:600}
+.quickcard{border:1px solid #ecdfcd;border-radius:16px;background:#fffdf8;box-shadow:0 10px 26px rgba(90,64,42,.06)}
+.quickcard strong{font-family:"Iowan Old Style",Georgia,serif;font-size:15px}
+#nav{border:1px solid #ecdfcd;border-radius:16px;background:#fffdf8}
+.navlink.active{background:#f6e9dd;color:#8c2f39}
+.badge{background:#f6e9dd;color:#8c2f39}
+footer{border-top:1px solid #e6dccd;color:#7a6a5c}

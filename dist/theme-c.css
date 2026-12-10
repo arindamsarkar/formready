@@ -1,0 +1,30 @@
+/* Direction C: Blue depth. Gradient frame, glassy cards, geometric type, cool contrast. */
+:root{--ink:#0d1b33;--muted:#5a6c8c;--teal:#2563eb;--line:#dbe6ff;--paper:#ffffff;--bg:#eef4ff}
+body{background:linear-gradient(180deg,#e8f0ff 0%,#f7faff 42%,#ffffff 100%);min-height:100vh;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:linear-gradient(100deg,#0b1f4b,#1d4ed8 62%,#3b82f6);border-bottom:0;height:78px;box-shadow:0 10px 30px rgba(29,78,216,.22)}
+header .brand{color:#fff}
+header .logo{background:rgba(255,255,255,.16);color:#fff;border-radius:10px;backdrop-filter:blur(4px)}
+header .beta{background:rgba(255,255,255,.18);color:#e6efff}
+header .headright{color:#c9daff}
+header .headright a{color:#fff}
+header select{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.28)}
+h1{font-weight:800;letter-spacing:-1.6px;font-size:46px;background:linear-gradient(92deg,#0b1f4b,#2563eb);-webkit-background-clip:text;background-clip:text;color:transparent}
+.eyebrow{color:#2563eb;letter-spacing:2.4px}
+.intro p{color:#5a6c8c;font-size:16px}
+.pill{background:#e4edff;color:#1d4ed8;border-color:#cfe0ff}
+.steps .active b{background:#2563eb;color:#fff;border-color:#2563eb}
+.steps .active{color:#1d4ed8}
+.drop{background:linear-gradient(140deg,rgba(255,255,255,.9),rgba(238,244,255,.75));border:1.5px dashed #9fc0ff;border-radius:20px;backdrop-filter:blur(6px)}
+.drop:hover{border-color:#2563eb;background:linear-gradient(140deg,#fff,#eaf2ff)}
+.uploadicon{background:#fff;border-color:#cfe0ff;color:#2563eb;border-radius:16px;box-shadow:0 10px 24px rgba(37,99,235,.16)}
+.primary{background:linear-gradient(100deg,#1d4ed8,#3b82f6);border-radius:12px;box-shadow:0 10px 24px rgba(37,99,235,.28)}
+.primary:hover:not(:disabled){filter:brightness(1.05)}
+.secondary{background:#fff;border-color:#cfe0ff;color:#1d4ed8;border-radius:12px}
+.settings,.empty,.file,.result{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.86);backdrop-filter:blur(6px);box-shadow:0 14px 34px rgba(23,55,120,.08)}
+.settings:hover,.file:hover,.result:hover{box-shadow:0 20px 44px rgba(23,55,120,.14)}
+.quickcard{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.9);backdrop-filter:blur(6px);box-shadow:0 14px 34px rgba(23,55,120,.08)}
+.quickcard:hover{box-shadow:0 20px 44px rgba(23,55,120,.16);border-color:#9fc0ff}
+#nav{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.86);backdrop-filter:blur(6px)}
+.navlink.active{background:linear-gradient(100deg,#e4edff,#eef4ff);color:#1d4ed8}
+.badge{background:#e4edff;color:#1d4ed8}
+footer{border-top:1px solid #dbe6ff;color:#5a6c8c}
