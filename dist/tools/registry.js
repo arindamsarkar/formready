@@ -3514,6 +3514,40 @@ export const tools = [
     },
   },
   {
+    slug: 'video-speed', cat: 'media', name: 'Speed a video up or down', nameBn: 'ভিডিওর গতি বাড়ান বা কমান', nameHi: 'वीडियो की गति बढ़ाएँ या घटाएँ',
+    desc: 'Make a clip play faster or slower, so a long recording fits a minute or a quick demo is easy to follow.',
+    descBn: 'ক্লিপটি দ্রুত বা ধীরে চালান, যাতে লম্বা রেকর্ডিং এক মিনিটে ধরে বা দ্রুত ডেমো বোঝা সহজ হয়।',
+    descHi: 'क्लिप को तेज़ या धीमा चलाएँ, ताकि लंबी रिकॉर्डिंग एक मिनट में आ जाए या तेज़ डेमो समझना आसान हो।',
+    accept: 'video/*', multiple: false,
+    warn: 'The picture is re-encoded, so a little quality is lost. Sound kept at a new speed rises or falls in pitch, like a tape played faster; choose no sound if that matters.',
+    fields: [
+      { name: 'rate', label: 'Speed', type: 'select', wide: true, value: '2', options: [
+        { v: '0.5', label: 'Half speed (0.5x, slower and longer)' },
+        { v: '0.75', label: 'A little slower (0.75x)' },
+        { v: '1.5', label: 'A little faster (1.5x)' },
+        { v: '2', label: 'Double speed (2x, half as long)' },
+        { v: '3', label: 'Triple speed (3x)' },
+        { v: '4', label: 'Four times (4x, very quick)' },
+      ] },
+      { name: 'sound', label: 'Sound', type: 'select', value: 'keep', options: [
+        { v: 'keep', label: 'Keep the sound (pitch goes up or down)' },
+        { v: 'drop', label: 'No sound' },
+      ] },
+    ],
+    async run({ files, opts, progress }) {
+      const f = files[0];
+      const r = await E.changeVideoSpeed(f, { rate: Number(opts.rate) || 2, sound: opts.sound || 'keep', onProgress: progress });
+      const blob = E.toBlob(r.bytes, r.type);
+      const before = r.before && r.before.duration ? r.before.duration : null;
+      const after = r.made && r.made.duration ? r.made.duration : null;
+      const base = E.baseName(f.name);
+      const ext = r.type === 'video/webm' ? '.webm' : '.mp4';
+      let note = (before && after ? before.toFixed(2) + ' s became ' + after.toFixed(2) + ' s · ' : '') + E.fmtKB(blob.size);
+      if (r.switched) note += ' · saved as .webm because this browser cannot encode AAC sound';
+      return [out(base + '-' + String(r.rate).replace('.', '_') + 'x' + ext, blob, note)];
+    },
+  },
+  {
     slug: 'word-to-html', cat: 'files', name: 'Word file to clean HTML', nameBn: 'Word ফাইল থেকে পরিষ্কার HTML', nameHi: 'Word फ़ाइल से साफ़ HTML',
     desc: 'The closest free thing to Word to PDF: turn a .docx into a tidy web page that keeps headings, bold, lists, tables and pictures. Open it and print to PDF if you need a PDF.',
     descBn: 'Word to PDF-এর সবচেয়ে কাছের ফ্রি উপায়: .docx ফাইলকে পরিষ্কার ওয়েব পেজে বদলান, শিরোনাম, বোল্ড, তালিকা, টেবিল ও ছবি সহ। PDF দরকার হলে খুলে প্রিন্ট করুন।',

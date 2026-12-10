@@ -6309,6 +6309,75 @@ export async function trimVideo(file, { start = 0, end = null, exact = false, on
   } finally { try { await input.dispose(); } catch (e) {} }
 }
 
+export async function changeVideoSpeed(file, { rate = 2, sound = 'keep', onProgress = null } = {}) {
+  const M = await mbLib();
+  const info = await videoMeta(file);
+  const r = Number(rate);
+  if (!(r >= 0.25 && r <= 4)) throw new Error('Pick a speed between 0.25x and 4x.');
+  let webm = /\.webm$/i.test(file.name || '') || /webm/i.test(file.type || '');
+  let switched = false;
+  if (sound !== 'drop' && !webm) {
+    let aacOk = false;
+    try {
+      const probe = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 });
+      aacOk = !!(probe && probe.supported);
+    } catch (e) { aacOk = false; }
+    if (!aacOk) { webm = true; switched = true; }
+  }
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  const output = new M.Output({ format: webm ? new M.WebMOutputFormat() : new M.Mp4OutputFormat(), target: new M.BufferTarget() });
+  const video = {
+    forceTranscode: true,
+    process: (sample) => {
+      sample.setTimestamp(sample.timestamp / r);
+      sample.setDuration(sample.duration / r);
+      return sample;
+    },
+  };
+  let audio;
+  if (sound === 'drop') audio = { discard: true };
+  else {
+    audio = {
+      forceTranscode: true,
+      codec: webm ? 'opus' : 'aac',
+      process: (sample) => {
+        const frames = sample.numberOfFrames;
+        const channels = sample.numberOfChannels;
+        const sr = sample.sampleRate;
+        const outFrames = Math.max(1, Math.round(frames / r));
+        const inter = new Float32Array(outFrames * channels);
+        const one = new Float32Array(frames);
+        for (let c = 0; c < channels; c++) {
+          sample.copyTo(one, { planeIndex: c, format: 'f32-planar' });
+          for (let i = 0; i < outFrames; i++) {
+            const pos = i * r;
+            const i0 = Math.min(frames - 1, Math.floor(pos));
+            const i1 = Math.min(frames - 1, i0 + 1);
+            const frac = pos - i0;
+            inter[i * channels + c] = one[i0] * (1 - frac) + one[i1] * frac;
+          }
+        }
+        return new M.AudioSample({ data: inter, format: 'f32', numberOfChannels: channels, sampleRate: sr, timestamp: sample.timestamp / r });
+      },
+    };
+  }
+  try {
+    const conv = await M.Conversion.init({ input, output, video, audio, showWarnings: false });
+    if (!conv.isValid) {
+      const why = (conv.discardedTracks || []).map((d) => d.reason).filter(Boolean).join(', ');
+      throw new Error('This video cannot be re-timed as it is' + (why ? ' (' + why + ')' : '') + '.');
+    }
+    if (onProgress) conv.onProgress = (p) => onProgress(Math.max(0, Math.min(1, p)));
+    await conv.execute();
+    const bytes = new Uint8Array(output.target.buffer);
+    if (!bytes.length) throw new Error('Nothing came out. Try a different speed.');
+    const type = webm ? 'video/webm' : 'video/mp4';
+    let made = null;
+    try { made = await videoMeta(new Blob([bytes], { type })); } catch (e) {}
+    return { bytes, type, made, before: info, rate: r, sound, switched };
+  } finally { try { await input.dispose(); } catch (e) {} }
+}
+
 export async function transformVideo(file, { rotate = 0, flip = false, crop = null, width = null, height = null, quality = null, bake = false, onProgress = null } = {}) {
   const M = await mbLib();
   const info = await videoMeta(file);

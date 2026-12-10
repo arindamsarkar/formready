@@ -2476,6 +2476,29 @@ await test('the sound comes out of a video as WAV', async () => {
   return r.seconds.toFixed(2) + ' s, ' + r.sampleRate + ' Hz, ' + r.channels + ' channel';
 });
 
+await test('a clip at double speed comes out half as long', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const before = await E.videoMeta(f);
+  const r = await E.changeVideoSpeed(f, { rate: 2, sound: 'drop' });
+  if (!r.made) throw new Error('the file could not be read back');
+  const want = before.duration / 2;
+  if (Math.abs(r.made.duration - want) > Math.max(0.25, want * 0.12)) throw new Error('it came out ' + r.made.duration.toFixed(2) + ' s, expected about ' + want.toFixed(2) + ' s');
+  return before.duration.toFixed(2) + ' s became ' + r.made.duration.toFixed(2) + ' s';
+});
+
+await test('a clip at half speed keeps its sound and comes out longer', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const before = await E.videoMeta(f);
+  const r = await E.changeVideoSpeed(f, { rate: 0.5, sound: 'keep' });
+  if (!r.made) throw new Error('the file could not be read back');
+  const want = before.duration / 0.5;
+  if (Math.abs(r.made.duration - want) > Math.max(0.3, want * 0.12)) throw new Error('it came out ' + r.made.duration.toFixed(2) + ' s, expected about ' + want.toFixed(2) + ' s');
+  if (!r.made.hasAudio) throw new Error('the sound was dropped even though it was asked for');
+  return before.duration.toFixed(2) + ' s became ' + r.made.duration.toFixed(2) + ' s with the sound track kept';
+});
+
 await test('turning a video a quarter swaps its sides', async () => {
   const blob = await (await fetch('./_test/clip.mp4')).blob();
   const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
