@@ -249,6 +249,142 @@ export async function latexToPdf(source, { onStep } = {}) {
   return { bytes: new Uint8Array(res.pdf), log };
 }
 
+let ORT_MOD = null, COLOUR_SESSION = null;
+const COLOUR_MODEL_BYTES = 56619279;
+
+async function ortLib() {
+  if (!ORT_MOD) {
+    const m = await import('../vendor/colour/ort.mjs');
+    m.env.wasm.wasmPaths = new URL('../vendor/colour/', import.meta.url).href;
+    m.env.wasm.numThreads = 1;
+    m.env.logLevel = 'error';
+    ORT_MOD = m;
+  }
+  return ORT_MOD;
+}
+
+export function colouriserReady() { return !!COLOUR_SESSION; }
+
+export async function loadColouriser(onProgress) {
+  if (COLOUR_SESSION) return true;
+  const ort = await ortLib();
+  const res = await fetch(new URL('../vendor/colour/ddcolor-int8.onnx', import.meta.url).href);
+  if (!res.ok) throw new Error('The colouriser file could not be read from this site.');
+  const total = Number(res.headers.get('content-length')) || COLOUR_MODEL_BYTES;
+  const chunks = [];
+  let got = 0;
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      if (onProgress) onProgress(got, total);
+    }
+  } else {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    chunks.push(buf); got = buf.length;
+    if (onProgress) onProgress(got, total);
+  }
+  const bytes = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) { bytes.set(c, off); off += c.length; }
+  COLOUR_SESSION = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+  return true;
+}
+
+const srgbToLinear = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const linearToSrgb = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+
+function rgbToLab(r, g, b) {
+  const R = srgbToLinear(r), G = srgbToLinear(g), B = srgbToLinear(b);
+  const X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.950456;
+  const Y = (R * 0.2126 + G * 0.7152 + B * 0.0722);
+  const Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.088754;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(X), fy = f(Y), fz = f(Z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+function labToRgb(L, a, b) {
+  const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+  const inv = (t) => (t > 0.206893 ? t * t * t : (t - 16 / 116) / 7.787);
+  const X = inv(fx) * 0.950456, Y = inv(fy), Z = inv(fz) * 1.088754;
+  const R = X * 3.2406 + Y * -1.5372 + Z * -0.4986;
+  const G = X * -0.9689 + Y * 1.8758 + Z * 0.0415;
+  const B = X * 0.0557 + Y * -0.2040 + Z * 1.0570;
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(linearToSrgb(Math.max(0, Math.min(1, v))) * 255)));
+  return [clamp(R), clamp(G), clamp(B)];
+}
+
+export async function colouriseImage(file, { onProgress, onStep } = {}) {
+  if (onStep) onStep('Loading the colouriser');
+  await loadColouriser(onProgress);
+  const ort = await ortLib();
+  if (onStep) onStep('Reading the picture');
+  const url = URL.createObjectURL(file);
+  let img;
+  try { img = await loadImage(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  const big = canvas(W, H);
+  const bg = big.getContext('2d');
+  bg.drawImage(img, 0, 0);
+  const src = bg.getImageData(0, 0, W, H);
+  const Lfull = new Float32Array(W * H);
+  const small = canvas(512, 512);
+  const sg = small.getContext('2d');
+  sg.drawImage(img, 0, 0, 512, 512);
+  const sd = sg.getImageData(0, 0, 512, 512).data;
+  const input = new Float32Array(3 * 512 * 512);
+  for (let i = 0, p = 0; i < 512 * 512; i++, p += 4) {
+    const L = rgbToLab(sd[p] / 255, sd[p + 1] / 255, sd[p + 2] / 255)[0];
+    const grey = labToRgb(L, 0, 0);
+    input[i] = grey[0] / 255;
+    input[512 * 512 + i] = grey[1] / 255;
+    input[2 * 512 * 512 + i] = grey[2] / 255;
+  }
+  for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+    Lfull[i] = rgbToLab(src.data[p] / 255, src.data[p + 1] / 255, src.data[p + 2] / 255)[0];
+  }
+  if (onStep) onStep('Colouring, this takes a few seconds');
+  const feeds = {};
+  feeds[COLOUR_SESSION.inputNames[0]] = new ort.Tensor('float32', input, [1, 3, 512, 512]);
+  const out = await COLOUR_SESSION.run(feeds);
+  const ab = out[COLOUR_SESSION.outputNames[0]];
+  const abData = ab.data;
+  const abCanvas = canvas(512, 512);
+  const ag = abCanvas.getContext('2d');
+  const abImg = ag.createImageData(512, 512);
+  for (let i = 0; i < 512 * 512; i++) {
+    abImg.data[i * 4] = Math.max(0, Math.min(255, Math.round(abData[i] + 128)));
+    abImg.data[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(abData[512 * 512 + i] + 128)));
+    abImg.data[i * 4 + 2] = 0;
+    abImg.data[i * 4 + 3] = 255;
+  }
+  ag.putImageData(abImg, 0, 0);
+  const scaled = canvas(W, H);
+  const scg = scaled.getContext('2d');
+  scg.imageSmoothingEnabled = true;
+  scg.drawImage(abCanvas, 0, 0, W, H);
+  const abFull = scg.getImageData(0, 0, W, H).data;
+  const outCanvas = canvas(W, H);
+  const og = outCanvas.getContext('2d');
+  const outImg = og.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const a = abFull[i * 4] - 128;
+    const b = abFull[i * 4 + 1] - 128;
+    const rgb = labToRgb(Lfull[i], a, b);
+    outImg.data[i * 4] = rgb[0];
+    outImg.data[i * 4 + 1] = rgb[1];
+    outImg.data[i * 4 + 2] = rgb[2];
+    outImg.data[i * 4 + 3] = 255;
+  }
+  og.putImageData(outImg, 0, 0);
+  if (onStep) onStep('Saving');
+  const blob = await canvasToBlob(outCanvas, 'image/jpeg', 0.92);
+  return { blob, canvas: outCanvas, width: W, height: H };
+}
+
 export async function mergePdfs(byteArrays) {
   const out = await L.PDFDocument.create();
   for (const b of byteArrays) {

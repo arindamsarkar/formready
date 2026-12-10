@@ -376,6 +376,38 @@ function mountPdfRedact(container) {
   };
 }
 
+function mountColourise(container) {
+  const box = el('div', 'panel colouriser');
+  const line = el('p', 'muted', '');
+  const btn = el('button', 'primary', 'Download the colouriser (about 75 MB, use Wi-Fi)');
+  btn.type = 'button';
+  const settle = () => {
+    if (E.colouriserReady()) {
+      line.textContent = 'The colouriser is here, and it stays for next time. Pick a photo below and press Run.';
+      btn.style.display = 'none';
+    }
+  };
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = 'Starting';
+    try {
+      await E.loadColouriser((got, total) => {
+        const pct = Math.round((got / total) * 100);
+        btn.textContent = 'Downloading ' + pct + '%';
+        line.textContent = (got / 1048576).toFixed(1) + ' of ' + (total / 1048576).toFixed(0) + ' MB. Keep this page open until it finishes.';
+      });
+      settle();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Try the download again';
+      line.textContent = err && err.message ? err.message : 'The download did not finish.';
+    }
+  };
+  box.append(line, btn);
+  container.append(box);
+  settle();
+}
+
 function mountPdfEdit(container) {
   const f = state.files[0];
   const hint = el('p', 'muted', '');
@@ -867,6 +899,7 @@ function render() {
   if (tool.custom === 'redact') { const c = el('div'); panel.append(c); mountRedact(c); }
   if (tool.custom === 'pdfredact') { const c = el('div'); panel.append(c); mountPdfRedact(c); }
   if (tool.custom === 'pdfedit') { const c = el('div'); panel.append(c); mountPdfEdit(c); }
+  if (tool.custom === 'colourise') { const c = el('div'); panel.append(c); mountColourise(c); }
 
   if (tool.fields && tool.fields.length) {
     const form = el('div', 'fields');

@@ -2814,6 +2814,21 @@ await test('a note lands on a PDF and the pages stay', async () => {
   return '2 pages kept, ' + E.fmtKB(before.length) + ' to ' + E.fmtKB(r.bytes.length);
 });
 
+await test('the colouriser stays off the page until someone asks for it', async () => {
+  if (E.colouriserReady()) throw new Error('the model was already loaded without anyone pressing the button');
+  const pulled = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /vendor\/colour/.test(u));
+  if (pulled.length) throw new Error('something fetched ' + pulled[0].split('/').pop() + ' without the button being pressed');
+  return 'nothing from vendor/colour fetched on arrival';
+});
+
+await test('the colourise page shows the size before it fetches anything', async () => {
+  const html = await (await fetch('./colourise-photo.html')).text();
+  if (/vendor\/colour/.test(html)) throw new Error('the page preloads the model');
+  const app = await (await fetch('./app.js')).text();
+  if (!/about 75 MB/.test(app)) throw new Error('the button does not say how big the download is');
+  return 'size on the button, no model in the page';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

@@ -3618,6 +3618,23 @@ export const tools = [
     },
   },
   {
+    slug: 'colourise-photo', cat: 'images', name: 'Colourise an old photo', nameBn: 'পুরনো ছবিতে রং দিন', nameHi: 'पुरानी तस्वीर में रंग भरें',
+    desc: 'A real colourising network runs here in the page and guesses believable colours for a black and white photo.',
+    descBn: 'আসল রঙ করার নেটওয়ার্ক এই পাতাতেই চলে, সাদা-কালো ছবিতে বিশ্বাসযোগ্য রং আন্দাজ করে।',
+    descHi: 'असली रंग भरने वाला नेटवर्क इसी पन्ने पर चलता है और सफ़ेद-काली तस्वीर में भरोसेमंद रंग का अंदाज़ा लगाता है।',
+    accept: 'image/*', multiple: false, custom: 'colourise',
+    warn: 'The colouriser is a neural network that runs here on your device, and nothing is uploaded. It is not downloaded when you open this page: press the button above to fetch it, about 75 MB, so use Wi-Fi. It is kept afterwards. The colours are a plausible guess, not the colours the photo really had, and faces and clothes can come out wrong.',
+    fields: [],
+    async run({ files, log }) {
+      if (!E.colouriserReady()) throw new Error('Press the download button above first: the colouriser is not here yet.');
+      const f = files[0];
+      if (log) log('Colouring');
+      const r = await E.colouriseImage(f, { onStep: (m) => { if (log) log(m); } });
+      const blob = r.blob;
+      return [out(E.baseName(f.name) + '-colour.jpg', blob, r.width + '×' + r.height + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
     slug: 'pdf-editor', cat: 'pdf', name: 'Edit a PDF', nameBn: 'PDF সম্পাদনা করুন', nameHi: 'PDF संपादित करें',
     desc: 'Move, remove, turn and add pages, write words on a page, draw a mark, or drop a picture in, then save.',
     descBn: 'পাতা সরান, মুছুন, ঘোরান, নতুন পাতা যোগ করুন, লেখা লিখুন, দাগ টানুন বা ছবি বসান, তারপর সেভ করুন।',
