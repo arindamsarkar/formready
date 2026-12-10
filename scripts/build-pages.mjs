@@ -44,7 +44,9 @@ const header = `<header><a class="brand" id="home" href="../index.html"><span cl
 
 const footer = `<footer><span>FormReady tools <span class="muted">/</span> Free, browser-only, no uploads.</span><span>Always check the official notice before submitting.</span></footer>`;
 
-const scripts = `<script src="../vendor/pdf-lib.min.js"></script>`;
+/* pdf-lib is fetched on demand by engine.js (ensurePdf), so a page that never touches a PDF
+   does not pay 513 KB for it. The self-test page keeps its own copy. */
+const scripts = ``;
 
 let written = 0;
 for (const t of tools) {

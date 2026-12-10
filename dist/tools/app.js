@@ -956,6 +956,8 @@ function render() {
   const run = el('button', 'primary wide', t('run'));
   run.onclick = () => doRun(tool);
   panel.append(run);
+  const prog = el('div', 'prog'); prog.id = 'prog'; prog.append(el('i'));
+  panel.append(prog);
   const status = el('p', 'status'); status.id = 'status'; panel.append(status);
   const results = el('div', 'results'); results.id = 'results'; panel.append(results);
   main.append(panel, privacyBox());
@@ -983,14 +985,36 @@ async function doRun(tool) {
   if (tool.custom === 'pdfredact') opts.boxes = state.pdfBoxes || [];
   if (tool.custom === 'pdfedit') opts.edit = state.pdfEdit || null;
   state.busy = true; status.className = 'status'; status.textContent = t('running');
-  const log = (m) => { status.textContent = m; };
+  /* A real progress line: a bar that fills as work is done, plus the seconds it has been running, so a
+     slow scan on a phone looks like work rather than a stuck page. */
+  const prog = $('#prog'), fill = prog ? prog.querySelector('i') : null;
+  const t0 = performance.now();
+  let lastMsg = t('running'), determinate = false;
+  const secs = () => ((performance.now() - t0) / 1000).toFixed(1) + ' s';
+  const paintStatus = () => { status.textContent = lastMsg + ' · ' + secs(); };
+  if (prog) prog.className = 'prog on indet'; if (fill) fill.style.width = '';
+  paintStatus();
+  const timer = setInterval(paintStatus, 200);
+  const log = (m, frac) => {
+    lastMsg = m;
+    if (typeof frac === 'number' && fill) {
+      determinate = true;
+      if (prog) prog.className = 'prog on';
+      fill.style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    } else if (!determinate && prog) { prog.className = 'prog on indet'; }
+    paintStatus();
+  };
   try {
     const out = await tool.run({ files: state.files, slots: state.slots, opts, log });
     let total = 0; for (const r of out) total += r.blob.size;
+    clearInterval(timer);
+    if (prog) prog.className = 'prog on done'; if (fill) fill.style.width = '100%';
     status.className = 'status ok';
-    status.textContent = '✓ ' + (out.length === 1 ? '1 file ready' : out.length + ' files ready') + ' · ' + E.fmtKB(total) + ' · nothing left your device';
+    status.textContent = '✓ ' + (out.length === 1 ? '1 file ready' : out.length + ' files ready') + ' · ' + E.fmtKB(total) + ' · nothing left your device · ' + secs();
     await showResults(out);
   } catch (err) {
+    clearInterval(timer);
+    if (prog) prog.className = 'prog';
     status.className = 'status bad';
     status.textContent = '✕ ' + (err && err.message ? err.message : String(err));
   } finally { state.busy = false; }
@@ -1035,6 +1059,18 @@ async function showResults(list) {
         : '✕ ' + E.fmtKB(r.blob.size) + ', ' + (kb > hi ? 'over' : 'under') + ' ' + range +
           (kb > hi ? ' - the smallest this picture can get is ' + (r.smallestKB || Math.round(kb)) + ' KB. Crop it closer, or start from a sharper original.' : ' - it could not be brought up to the minimum; a larger original will work.');
       meta.append(v);
+    }
+    if (r.dimRule && r.px) {
+      const d = r.dimRule, rw = r.px[0], rh = r.px[1];
+      const near = (a, b) => Math.abs(a - b) <= Math.max(2, b * 0.08);
+      const meets = d.rule === 'min' ? (rw >= d.w && rh >= d.h) : (near(rw, d.w) && near(rh, d.h));
+      const line = el('span', 'verdict ' + (meets ? 'ok' : 'warn'));
+      if (meets && d.rule === 'min') line.textContent = '✓ ' + rw + '×' + rh + ' px, at or above the ' + d.w + '×' + d.h + ' px the notice asks for';
+      else if (meets) line.textContent = '✓ ' + rw + '×' + rh + ' px, about the ' + d.w + '×' + d.h + ' px the portal expects';
+      else if (d.rule === 'min') line.textContent = '! ' + rw + '×' + rh + ' px is under the ' + d.w + '×' + d.h + ' px the notice asks for. Scan it again larger: a picture cannot be enlarged to a size that was never in it.';
+      else line.textContent = '! This file is ' + rw + '×' + rh + ' px and the notice gives about ' + d.w + '×' + d.h + ' px. Check the pixel size before uploading, or start from a crop at that size.';
+      if (d.capped && d.underMin) line.textContent += ' It was not enlarged past ' + d.w + '×' + d.h + ' px to reach the minimum size in KB.';
+      meta.append(line);
     }
     const dl = el('button', 'secondary', t('download'));
     dl.onclick = () => E.download(r.blob, r.name);

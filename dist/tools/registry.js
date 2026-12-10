@@ -125,13 +125,16 @@ export const tools = [
       const res = [];
       for (const f of files) {
         const img = await E.loadImage(f);
-        const r = minKB ? await E.fitToRange(img, { minKB, maxKB, format })
+        const px = (preset && preset.pxW && preset.pxH) ? { maxWidth: preset.pxW, maxHeight: preset.pxH } : {};
+        const r = minKB ? await E.fitToRange(img, { minKB, maxKB, format, ...px })
           : await E.compressToMax(img, { maxKB, format });
         const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
         const note = `${r.width}×${r.height}` + (minKB ? ` · target ${minKB}-${maxKB} KB` : ` · limit ${maxKB} KB`) + grew;
         const name = (preset ? preset.id : E.baseName(f.name) + '-small') + '.' + EXT[format];
         const item = out(name, r.blob, note);
         item.sizeRule = { minKB, maxKB };
+        item.px = [r.width, r.height];
+        if (preset && preset.pxW && preset.pxH) item.dimRule = { w: preset.pxW, h: preset.pxH, rule: preset.pxRule || 'preferred', srcW: r.srcW, srcH: r.srcH, capped: !!r.capped, underMin: !!r.underMin };
         if (r.overLimit) item.smallestKB = Math.round(r.blob.size / 1024);
         res.push(item);
       }
@@ -501,9 +504,14 @@ export const tools = [
       const f = files[0]; const bytes = await E.toBytes(f);
       const p = pdfPresets.find((x) => x.id === opts.preset);
       const maxKB = p ? p.maxKB : +opts.maxKB;
-      const r = await E.compressPdfToMax(bytes, { maxKB, onStep: (s) => log(`Trying ${s.dpi} dpi at quality ${s.quality.toFixed(2)} → ${E.fmtKB(s.size)}`) });
+      const r = await E.compressPdfToMax(bytes, {
+        maxKB,
+        onPage: (s) => log(`Attempt ${s.pass} of up to ${s.passes} · page ${s.page} of ${s.total} at ${s.dpi} dpi`, (s.pass - 1 + s.page / s.total) / s.passes),
+        onStep: (s) => log(`Attempt ${s.pass} of up to ${s.passes} · ${s.dpi} dpi · ${E.fmtKB(s.size)}`, s.pass / s.passes),
+      });
       const name = p ? p.id + '.pdf' : E.baseName(f.name) + '-small.pdf';
-      const item = pdfBytes(r.bytes, name, `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi`);
+      const box = r.pageBox ? ` · page kept at ${Math.round(r.pageBox[0])}×${Math.round(r.pageBox[1])} pt` : '';
+      const item = pdfBytes(r.bytes, name, `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi` + box);
       item.sizeRule = { minKB: p ? p.minKB : 0, maxKB };
       return [item];
     },
@@ -523,15 +531,10 @@ export const tools = [
       const f = files[0]; const bytes = await E.toBytes(f);
       const total = await E.pdfPageCount(bytes);
       const list = opts.pages && opts.pages.trim() ? E.parseRanges(opts.pages, total).flatMap((r) => { const a = []; for (let i = r.from; i <= r.to; i++) a.push(i); return a; }) : null;
-      const imgs = await E.pdfToImages(bytes, { dpi: +opts.dpi, format: opts.format, pages: list, onPage: (n, t) => log(`Page ${n} of ${t}`) });
-      const res = imgs.map((i) => out(i.name, i.blob, E.fmtKB(i.blob.size)));
-      if (res.length > 1) {
-        const entries = [];
-        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
-        const zip = E.zipFiles(entries);
-        res.push(out(E.baseName(f.name) + '-pages.zip', E.toBlob(zip, 'application/zip'), res.length + ' images zipped · ' + E.fmtKB(zip.length)));
-      }
-      return res;
+      const imgs = await E.pdfToImages(bytes, { dpi: +opts.dpi, format: opts.format, pages: list, onPage: (n, t) => log(`Page ${n} of ${t}`, t ? n / t : undefined) });
+      /* one row per image only: the page's own "Download all" already zips them, and a zip row here
+         would be counted and sized twice. */
+      return imgs.map((i) => out(i.name, i.blob, E.fmtKB(i.blob.size)));
     },
   },
   {
@@ -597,11 +600,14 @@ export const tools = [
       const res = [];
       for (const f of files) {
         const img = await E.loadImage(f);
-        const r = await E.fitToRange(img, { minKB, maxKB, format: p.format });
+        const px = (p.pxW && p.pxH) ? { maxWidth: p.pxW, maxHeight: p.pxH } : {};
+        const r = await E.fitToRange(img, { minKB, maxKB, format: p.format, ...px });
         const ok = !r.overLimit && r.blob.size >= E.kb(minKB) && r.blob.size <= E.kb(maxKB);
         const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
         const item = out(p.id + '.jpg', r.blob, `${r.width}×${r.height}` + grew);
         item.sizeRule = { minKB, maxKB };
+        item.px = [r.width, r.height];
+        if (p.pxW && p.pxH) item.dimRule = { w: p.pxW, h: p.pxH, rule: p.pxRule || 'preferred', srcW: r.srcW, srcH: r.srcH, capped: !!r.capped, underMin: !!r.underMin };
         if (!ok && r.blob.size > E.kb(maxKB)) item.smallestKB = Math.round(r.blob.size / 1024);
         res.push(item);
       }
@@ -632,12 +638,7 @@ export const tools = [
         const r = await E.convertImage(img, { format: opts.format, quality: +opts.quality, background: opts.bg });
         res.push(out(E.baseName(f.name) + '.' + r.ext, r.blob, `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}`));
       }
-      if (res.length > 1) {
-        const entries = [];
-        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
-        const zip = E.zipFiles(entries);
-        res.push(out('converted.zip', E.toBlob(zip, 'application/zip'), res.length + ' files zipped · ' + E.fmtKB(zip.length)));
-      }
+      /* no zip row: "Download all" zips the listed files, and a zip row would double the count and size */
       return res;
     },
   },
@@ -1109,14 +1110,9 @@ export const tools = [
       log('Looking through the pages…');
       const imgs = await E.extractPdfImages(await E.toBytes(f));
       if (!imgs.length) throw new Error('No pictures found in this PDF. Text and drawn shapes do not count as pictures.');
-      const res = imgs.map((i) => out(i.name, E.toBlob(i.bytes, i.type), E.fmtKB(i.bytes.length)));
-      if (res.length > 1) {
-        const entries = [];
-        for (const r of res) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
-        const zip = E.zipFiles(entries);
-        res.push(out(E.baseName(f.name) + '-images.zip', E.toBlob(zip, 'application/zip'), res.length + ' images zipped · ' + E.fmtKB(zip.length)));
-      }
-      return res;
+      /* one row per picture. The page's "Download all" zips exactly these, so adding a zip row as well
+         would report one file too many and twice the size. */
+      return imgs.map((i) => out(i.name, E.toBlob(i.bytes, i.type), E.fmtKB(i.bytes.length)));
     },
   },
   {
@@ -2254,13 +2250,9 @@ export const tools = [
     ],
     warn: 'The browser can only read video formats it can play (MP4/H.264, WebM). Other files are refused rather than guessed at.',
     async run({ files, opts, log }) {
-      const r = await E.videoFrames(files[0], { count: +opts.count, format: opts.format, onStep: (i, n) => log('Frame ' + i + ' of ' + n) });
-      const res = r.frames.map((f) => out(f.name, f.blob, 'at ' + f.at.toFixed(1) + 's · ' + E.fmtKB(f.blob.size)));
-      const entries = [];
-      for (const f of r.frames) entries.push({ name: f.name, bytes: await E.toBytes(f.blob) });
-      const zip = E.zipFiles(entries);
-      res.push(out('frames.zip', E.toBlob(zip, 'application/zip'), r.frames.length + ' frames · ' + r.width + '×' + r.height + ' · ' + E.fmtKB(zip.length)));
-      return res;
+      const r = await E.videoFrames(files[0], { count: +opts.count, format: opts.format, onStep: (i, n) => log('Frame ' + i + ' of ' + n, n ? i / n : undefined) });
+      /* frames only: "Download all" zips them, so a zip row would count and size them twice */
+      return r.frames.map((f) => out(f.name, f.blob, 'at ' + f.at.toFixed(1) + 's · ' + E.fmtKB(f.blob.size)));
     },
   },
   {

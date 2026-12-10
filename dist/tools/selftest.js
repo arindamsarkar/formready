@@ -137,6 +137,59 @@ await test('compress PDF under 60 KB', async () => {
   return `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi · 3 pages`;
 });
 
+await test('compressed PDF keeps the original page size', async () => {
+  const r = await E.compressPdfToMax(pdf3, { maxKB: 60 });
+  const doc = await L.PDFDocument.load(r.bytes);
+  const sizes = doc.getPages().map((p) => { const s = p.getSize(); return [Math.round(s.width), Math.round(s.height)]; });
+  for (const [w, h] of sizes) {
+    if (Math.abs(w - 595) > 1 || Math.abs(h - 842) > 1) throw new Error('page came out ' + w + 'x' + h + ' pt, not 595x842');
+  }
+  return 'every page still 595x842 pt (A4), not the pixel size of the picture';
+});
+
+await test('KB floor never enlarges past the notice pixel size', async () => {
+  /* a picture already wider than the RRB 140x60 px rule must not be blown up to reach 30 KB */
+  const big = await E.loadImage(await canvasToFile(sigCanvas(), 'sig.jpg'));
+  const a = await E.fitToRange(big, { minKB: 30, maxKB: 49, maxWidth: 140, maxHeight: 60 });
+  if (a.scale > 1.001) throw new Error('enlarged ' + a.scale.toFixed(2) + 'x to ' + a.width + 'x' + a.height + ' px');
+  /* a small picture may grow, but only as far as the notice's own size */
+  const c = E.canvas(100, 40, '#ffffff'); const x = c.getContext('2d');
+  x.strokeStyle = '#111'; x.lineWidth = 2; x.beginPath();
+  for (let i = 0; i < 20; i++) x.lineTo(4 + i * 4.6, 20 + Math.sin(i / 2) * 9);
+  x.stroke();
+  const small = await E.loadImage(await canvasToFile(c, 'small.jpg'));
+  const b = await E.fitToRange(small, { minKB: 30, maxKB: 49, maxWidth: 140, maxHeight: 60 });
+  if (b.width > 140 || b.height > 60) throw new Error('grew to ' + b.width + 'x' + b.height + ' px, past 140x60');
+  return `big stays ${a.width}x${a.height} · small grows to ${b.width}x${b.height} (cap 140x60) · ${E.fmtKB(b.blob.size)}`;
+});
+
+await test('image preset row carries the pixel rule', async () => {
+  const mod = await import('./presets.js');
+  const p = mod.presets.find((x) => x.id === 'rrb-cen-2026-signature');
+  if (!p || p.pxW !== 140 || p.pxH !== 60) throw new Error('no 140x60 rule on the RRB signature');
+  const sized = mod.presets.filter((x) => x.pxW).length;
+  if (sized < 10) throw new Error('only ' + sized + ' presets carry a pixel size');
+  return sized + ' presets carry the pixel size from their notice';
+});
+
+await test('extracting pictures lists pictures only, not a second copy as a zip', async () => {
+  const doc = await L.PDFDocument.create();
+  const jpgBytes = await E.toBytes(await canvasToFile(sigCanvas(), 'sig.jpg'));
+  for (let i = 0; i < 2; i++) {
+    const emb = await doc.embedJpg(jpgBytes);
+    const page = doc.addPage([595, 842]);
+    page.drawImage(emb, { x: 50, y: 400, width: 300, height: 120 });
+  }
+  const pdf = new Uint8Array(await doc.save());
+  const R = await import('./registry.js');
+  const tool = R.toolBySlug('pdf-extract-images');
+  const res = await tool.run({ files: [new File([pdf], 'two.pdf', { type: 'application/pdf' })], slots: {}, opts: {}, log: () => {} });
+  const zips = res.filter((r) => r.blob.type === 'application/zip');
+  if (zips.length) throw new Error('a zip row is still listed beside the pictures');
+  if (res.length !== 2) throw new Error('rows ' + res.length + ', expected 2');
+  return '2 picture rows, no duplicate zip row';
+});
+
 await test('strip PDF metadata', async () => {
   const bytes = await E.stripPdfMetadata(pdf3);
   const doc = await L.PDFDocument.load(bytes);

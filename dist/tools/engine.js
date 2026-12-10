@@ -1,10 +1,34 @@
 /* FormReady tools engine - browser-only file operations.
    Libraries: pdf-lib (global PDFLib), pdf.js (ESM), fflate (ESM). No network calls, no uploads. */
-import * as pdfjs from '../vendor/pdf.mjs';
 import { zipSync, unzipSync, strToU8 } from '../vendor/fflate.js';
-pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.mjs', import.meta.url).href;
 
-const L = window.PDFLib;
+/* The PDF libraries are the heaviest thing here, so they are fetched only when a tool that
+   needs them runs. Everything else stays instant on a phone. */
+let pdfjs = null;
+let L = null;
+let pdfReady = null;
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = () => res(window.PDFLib);
+    s.onerror = () => rej(new Error('The PDF library could not be loaded. Check your connection and try again.'));
+    document.head.append(s);
+  });
+}
+export function pdfLoaded() { return !!(pdfjs && L); }
+export function ensurePdf() {
+  if (!pdfReady) pdfReady = (async () => {
+    const jobs = [];
+    if (!pdfjs) jobs.push(import('../vendor/pdf.mjs').then((m) => {
+      pdfjs = m;
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.mjs', import.meta.url).href;
+    }));
+    if (!L) jobs.push((window.PDFLib ? Promise.resolve(window.PDFLib) : loadScript(new URL('../vendor/pdf-lib.min.js', import.meta.url).href)).then((lib) => { L = lib; }));
+    await Promise.all(jobs);
+    return true;
+  })();
+  return pdfReady;
+}
 export const MAX_PAGES = 40;
 
 export const kb = (n) => Math.round(n * 1000);
@@ -98,44 +122,57 @@ export async function compressToMax(img, { maxKB, format = 'image/jpeg', rotate 
   return { blob, width: c.width, height: c.height, quality: 0.2, scale, overLimit: blob.size > kb(maxKB) };
 }
 
-/* Land inside a KB range (e.g. signature 10-20 KB), growing the image if it is too small. */
-export async function fitToRange(img, { minKB = 0, maxKB, format = 'image/jpeg', rotate = 0, bg = '#ffffff' } = {}) {
+/* Land inside a KB range (e.g. signature 10-20 KB), growing the image if it is too small.
+   maxWidth/maxHeight cap the enlargement at the picture size the notice asks for, so a file can never
+   reach the KB floor by growing past the size the portal checks. */
+export async function fitToRange(img, { minKB = 0, maxKB, format = 'image/jpeg', rotate = 0, bg = '#ffffff', maxWidth = 0, maxHeight = 0 } = {}) {
   const max = Math.floor(kb(maxKB) * 0.97), min = Math.ceil(kb(minKB || 0) * 1.02);
   const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
-  let best = null, scale = 1;
+  const capScale = (maxWidth > 0 && maxHeight > 0) ? Math.max(1, Math.min(maxWidth / srcW, maxHeight / srcH)) : Infinity;
+  let best = null, scale = 1, capped = false;
+  const grow = (s, factor) => {
+    const next = Math.min(s * factor, capScale);
+    if (next <= s + 1e-6) { capped = true; return s; }   /* the cap is reached: growing further would break the pixel rule */
+    return next;
+  };
+  const result = (r) => ({ ...r, underMin: r.blob.size < min, capped, srcW, srcH, capScale });
   for (let up = 0; up < 9; up++) {
     const w = Math.round(srcW * scale), h = Math.round(srcH * scale);
     const c = drawImage(img, { width: w, height: h, fit: 'stretch', rotate, bg });
     if (format !== 'image/jpeg') {
       const b = await canvasToBlob(c, format, 1);
-      if (b.size <= max && b.size >= min) return { blob: b, width: w, height: h, quality: 1, scale };
+      if (b.size <= max && b.size >= min) return result({ blob: b, width: w, height: h, quality: 1, scale });
       best = b.size > max ? best : { blob: b, width: w, height: h, quality: 1, scale };
-      if (b.size < min) { scale *= 1.25; continue; }
+      if (b.size < min) { const nx = grow(scale, 1.25); if (nx === scale) break; scale = nx; continue; }
       scale *= 0.85; continue;
     }
     /* highest quality that still fits under max */
     const hit = await bestQualityAt(c, max, format);
-    if (hit && hit.blob.size >= min) return { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
+    if (hit && hit.blob.size >= min) return result({ blob: hit.blob, width: w, height: h, quality: hit.quality, scale });
     if (hit) best = { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
     if (!hit) { scale *= 0.8; continue; }            /* too big even at low quality: shrink */
-    if (hit.blob.size < min) { scale *= 1.3; continue; } /* too small: grow */
+    const nx = grow(scale, 1.3);                      /* too small: grow, but never past the notice's size */
+    if (nx === scale) break;
+    scale = nx;
   }
-  if (best) return best;
+  if (best) return result(best);
   /* nothing fitted even after shrinking: take the smallest honest attempt instead of the full size */
   const small = Math.min(320, Math.round(srcW * scale));
   const c2 = drawImage(img, { width: small, height: Math.round((srcH / srcW) * small), fit: 'stretch', rotate, bg });
   const tiny = await canvasToBlob(c2, format, 0.45);
-  if (tiny.size <= max) return { blob: tiny, width: small, height: Math.round((srcH / srcW) * small), quality: 0.45, scale: small / srcW };
-  return { blob: tiny, width: small, height: Math.round((srcH / srcW) * small), quality: 0.45, scale: small / srcW, overLimit: true };
+  const fallback = { blob: tiny, width: small, height: Math.round((srcH / srcW) * small), quality: 0.45, scale: small / srcW };
+  return tiny.size <= max ? result(fallback) : result({ ...fallback, overLimit: true });
 }
 
 /* ---------- PDF ---------- */
 export async function pdfPageCount(bytes) {
+  await ensurePdf();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const n = doc.numPages; await doc.destroy(); return n;
 }
 
 export async function renderPdfPages(bytes, { scale = 2, pages = null, onPage } = {}) {
+  await ensurePdf();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const total = doc.numPages;
   const list = pages || Array.from({ length: Math.min(total, MAX_PAGES) }, (_, i) => i + 1);
@@ -153,6 +190,7 @@ export async function renderPdfPages(bytes, { scale = 2, pages = null, onPage } 
 }
 
 export async function imagesToPdf(items, { pageSize = 'a4', margin = 0, quality = 0.92, title = '' } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.create();
   if (title) doc.setTitle(title);
   const A4 = [595.28, 841.89];
@@ -392,6 +430,7 @@ export async function colouriseImage(file, { onProgress, onStep } = {}) {
 }
 
 export async function mergePdfs(byteArrays) {
+  await ensurePdf();
   const out = await L.PDFDocument.create();
   for (const b of byteArrays) {
     const src = await L.PDFDocument.load(b, { ignoreEncryption: true });
@@ -416,6 +455,7 @@ export function parseRanges(text, total) {
 }
 
 export async function splitPdf(bytes, ranges, baseName = 'document') {
+  await ensurePdf();
   const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const out = [];
   for (const r of ranges) {
@@ -438,29 +478,38 @@ export async function pdfToImages(bytes, { dpi = 150, format = 'image/jpeg', qua
   return out;
 }
 
-/* Rasterising PDF compression: renders each page, rebuilds the PDF, steps down until under the limit. */
-export async function compressPdfToMax(bytes, { maxKB, quality = 0.75, onStep } = {}) {
+/* Rasterising PDF compression: renders each page, rebuilds the PDF, steps down until under the limit.
+   Every rebuilt page keeps the source page's own box in points (an A4 page stays 595x842 pt), so the
+   file still prints at actual size; only the picture inside the page gets coarser. */
+export async function compressPdfToMax(bytes, { maxKB, quality = 0.75, onStep, onPage } = {}) {
+  await ensurePdf();
   const target = Math.floor(kb(maxKB) * 0.97);
   const ladders = [[150, 0.8], [120, 0.7], [110, 0.6], [96, 0.6], [96, 0.5], [80, 0.5], [72, 0.45], [60, 0.4], [50, 0.35]];
   let last = null;
-  for (const [dpi, q] of ladders) {
-    const { pages } = await renderPdfPages(bytes, { scale: dpi / 72 });
+  for (let pass = 0; pass < ladders.length; pass++) {
+    const [dpi, q] = ladders[pass];
+    const scale = dpi / 72;
+    const { pages } = await renderPdfPages(bytes, { scale, onPage: (n, total) => onPage?.({ pass: pass + 1, passes: ladders.length, page: n, total, dpi }) });
     const doc = await L.PDFDocument.create();
+    let box = null;
     for (const p of pages) {
       const jpg = await canvasToBlob(p.canvas, 'image/jpeg', q);
       const emb = await doc.embedJpg(await toBytes(jpg));
-      const page = doc.addPage([emb.width, emb.height]);
-      page.drawImage(emb, { x: 0, y: 0, width: emb.width, height: emb.height });
+      const wPt = Math.round((p.canvas.width / scale) * 100) / 100, hPt = Math.round((p.canvas.height / scale) * 100) / 100;
+      const page = doc.addPage([wPt, hPt]);
+      page.drawImage(emb, { x: 0, y: 0, width: wPt, height: hPt });
+      if (!box) box = [wPt, hPt];
     }
     const out = await doc.save();
-    last = { bytes: out, dpi, quality: q };
-    onStep?.({ dpi, quality: q, size: out.length });
+    last = { bytes: out, dpi, quality: q, pageBox: box };
+    onStep?.({ pass: pass + 1, passes: ladders.length, dpi, quality: q, size: out.length, pageBox: box });
     if (out.length <= target) return { ...last, overLimit: false };
   }
   return { ...last, overLimit: true };
 }
 
 export async function stripPdfMetadata(bytes, { title = '', author = '', subject = '', keywords = '' } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
   doc.setTitle(title); doc.setAuthor(author); doc.setSubject(subject); doc.setKeywords(keywords ? keywords.split(',') : []);
   doc.setProducer(''); doc.setCreator('');
@@ -468,6 +517,7 @@ export async function stripPdfMetadata(bytes, { title = '', author = '', subject
 }
 
 export async function watermarkPdf(bytes, { text = 'SAMPLE', opacity = 0.18, size = 60, rotation = 45, color = [0.85, 0.1, 0.1] } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await doc.embedFont(L.StandardFonts.HelveticaBold);
   for (const page of doc.getPages()) {
@@ -644,6 +694,7 @@ export function redactImage(img, boxes, { color = '#000000' } = {}) {
 
 /* ---------- PDF extras ---------- */
 export async function organizePdf(bytes, { order = '', remove = '', rotate = 0 } = {}) {
+  await ensurePdf();
   const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const total = src.getPageCount();
   const drop = new Set();
@@ -669,6 +720,7 @@ const MM = 2.834645669;
 const PAGE_SIZES = { a4: [595.28, 841.89], a4l: [841.89, 595.28], letter: [612, 792], a5: [419.53, 595.28] };
 
 export async function pdfSurgery(bytes, { action = 'reorder', order = '', remove = '', duplicate = '', rotate = 0 } = {}) {
+  await ensurePdf();
   const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const total = src.getPageCount();
   const idxOf = (text) => {
@@ -696,6 +748,7 @@ export async function pdfSurgery(bytes, { action = 'reorder', order = '', remove
 }
 
 export async function pdfNup(bytes, { perSheet = 2, booklet = false, margin = 18, gap = 10 } = {}) {
+  await ensurePdf();
   const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const pages = src.getPages();
   const n = pages.length;
@@ -739,6 +792,7 @@ export async function pdfNup(bytes, { perSheet = 2, booklet = false, margin = 18
 }
 
 export async function mergeScansPdf(aBytes, bBytes, { startWith = 'a' } = {}) {
+  await ensurePdf();
   const a = await L.PDFDocument.load(aBytes, { ignoreEncryption: true });
   const b = await L.PDFDocument.load(bBytes, { ignoreEncryption: true });
   const na = a.getPageCount(), nb = b.getPageCount();
@@ -759,6 +813,7 @@ export async function mergeScansPdf(aBytes, bBytes, { startWith = 'a' } = {}) {
 }
 
 export async function cropPdf(bytes, { top = 0, bottom = 0, left = 0, right = 0 } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   for (const p of doc.getPages()) {
     const { width, height } = p.getSize();
@@ -771,6 +826,7 @@ export async function cropPdf(bytes, { top = 0, bottom = 0, left = 0, right = 0 
 }
 
 export async function resizePdfPages(bytes, { pageSize = 'a4', fit = 'fit', margin = 0 } = {}) {
+  await ensurePdf();
   const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const pages = src.getPages();
   if (!pages.length) throw new Error('That PDF has no pages.');
@@ -791,6 +847,7 @@ export async function resizePdfPages(bytes, { pageSize = 'a4', fit = 'fit', marg
 }
 
 export async function flattenPdfForm(bytes) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const form = doc.getForm();
   const count = form.getFields().length;
@@ -799,6 +856,7 @@ export async function flattenPdfForm(bytes) {
 }
 
 export async function pdfToText(bytes, { onPage } = {}) {
+  await ensurePdf();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const out = [];
   for (let n = 1; n <= doc.numPages; n++) {
@@ -813,6 +871,7 @@ export async function pdfToText(bytes, { onPage } = {}) {
 }
 
 export async function addPageNumbers(bytes, { position = 'bottom-center', start = 1, size = 10 } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await doc.embedFont(L.StandardFonts.Helvetica);
   const pages = doc.getPages();
@@ -828,6 +887,7 @@ export async function addPageNumbers(bytes, { position = 'bottom-center', start 
 }
 
 export async function stampImageOnPdf(bytes, image, { page = 'last', corner = 'bottom-right', widthMm = 45, marginMm = 12 } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const img = (image && typeof image === 'object' && (image.getContext || image.naturalWidth)) ? image : await loadImage(image);
   const c = drawImage(img, { fit: 'contain', bg: '#ffffff' });
@@ -861,6 +921,7 @@ export function formatDate(d = new Date(), fmt = 'dd-mm-yyyy') {
 }
 
 export async function stampHeaderFooter(bytes, { headerLeft = '', headerRight = '', footerLeft = '', footerRight = '', addDate = false, dateFormat = 'dd-mm-yyyy', size = 9, skipFirst = false } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await doc.embedFont(L.StandardFonts.Helvetica);
   const date = addDate ? formatDate(new Date(), dateFormat) : '';
@@ -889,6 +950,7 @@ export async function stampHeaderFooter(bytes, { headerLeft = '', headerRight = 
 }
 
 export async function batesNumbers(bytes, { prefix = '', suffix = '', start = 1, digits = 6, position = 'bottom-right', size = 9, skipFirst = false } = {}) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const font = await doc.embedFont(L.StandardFonts.Helvetica);
   const m = 36;
@@ -907,6 +969,7 @@ export async function batesNumbers(bytes, { prefix = '', suffix = '', start = 1,
 /* Real redaction: every page is rendered, the boxes are burnt into the picture, and the
    PDF is rebuilt from pictures, so the hidden words are not sitting underneath as text. */
 export async function redactPdf(bytes, { boxes = [], dpi = 150, pages = null } = {}) {
+  await ensurePdf();
   if (!boxes.length) throw new Error('Draw at least one box over the part you want to hide.');
   const scale = dpi / 72;
   const { pages: rendered } = await renderPdfPages(bytes, { scale, pages });
@@ -929,6 +992,7 @@ export async function redactPdf(bytes, { boxes = [], dpi = 150, pages = null } =
 }
 
 export async function pdfPagesText(bytes) {
+  await ensurePdf();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const out = [];
   for (let n = 1; n <= doc.numPages; n++) {
@@ -975,6 +1039,7 @@ export async function comparePdfs(aBytes, bBytes) {
 }
 
 export async function inspectPdf(bytes) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
   const pdfjsDoc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const header = String.fromCharCode(...bytes.slice(0, 8)).replace(/\s+$/, '');
@@ -1044,6 +1109,7 @@ export async function inspectPdf(bytes) {
 }
 
 export async function extractPdfImages(bytes) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   const out = [];
   const seen = new Set();
@@ -2061,6 +2127,7 @@ export function extractReport(found) {
 }
 /* ---------- synthetic sample files (for "try a sample") ---------- */
 export async function syntheticFile(kind) {
+  await ensurePdf();
   if (kind === 'pdf') {
     const doc = await L.PDFDocument.create();
     const font = await doc.embedFont(L.StandardFonts.Helvetica);
@@ -4659,6 +4726,7 @@ export async function buildDocPdf({
   type = 'invoice', number = '', date = '', second = '', fromName = '', fromAddress = '',
   toName = '', toAddress = '', items = [], discount = 0, notes = '', terms = '',
 } = {}) {
+  await ensurePdf();
   const kind = docType(type);
   const list = Array.isArray(items) ? items : parseItems(items);
   if (!list.length) throw new Error('Add at least one item first.');
@@ -6889,6 +6957,7 @@ async function cryptLib() {
 }
 
 export async function pdfPageSizes(bytes) {
+  await ensurePdf();
   const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
   return doc.getPages().map((pg) => {
     const { width, height } = pg.getSize();
@@ -6906,6 +6975,7 @@ function pdfPoint(x, y, size, rot) {
 }
 
 export async function editPdf(mainBytes, extraBytes, plan = {}) {
+  await ensurePdf();
   const main = await L.PDFDocument.load(mainBytes, { ignoreEncryption: true });
   const extra = extraBytes ? await L.PDFDocument.load(extraBytes, { ignoreEncryption: true }) : null;
   const slots = (plan.slots || []).filter((s) => s && (s.src === 'extra' ? extra : main));
@@ -7132,6 +7202,7 @@ export async function rsaKeys(bits = 2048, comment = '') {
 function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
 export async function pdfToHtml(bytes) {
+  await ensurePdf();
   const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
   const pages = [];
   for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
@@ -7154,6 +7225,7 @@ export async function pdfToHtml(bytes) {
 }
 
 export async function annotatePdf(bytes, { text = '', size = 18, colour = '#111111', page = 1, where = 'top-left' } = {}) {
+  await ensurePdf();
   const clean = String(text || '').trim();
   if (!clean) throw new Error('Type the note you want to add.');
   const doc = await L.PDFDocument.load(bytes);

@@ -225,3 +225,24 @@ export const pdfPresets = [
     status: "verified",
   },
 ];
+
+/* The picture size each notice states, in pixels. The runner never enlarges a file past these numbers,
+   so a file cannot reach the KB floor by growing beyond the size the portal checks. rule 'min' means the
+   notice says "at least"; 'preferred' means it gives that size as the one the portal expects. */
+const pxRules = {
+  'wbpsc-clerkship-photo': [138, 177, 'preferred'],
+  'rrb-cen-2026-signature': [140, 60, 'min'],
+  'ibps-crp-photo': [200, 230, 'preferred'],
+  'ibps-crp-signature': [140, 60, 'preferred'],
+  'ibps-crp-thumb': [240, 240, 'preferred'],
+  'ibps-crp-declaration': [800, 400, 'preferred'],
+  'sbi-junior-associate-photo': [200, 230, 'preferred'],
+  'sbi-junior-associate-signature': [140, 60, 'preferred'],
+  'sbi-junior-associate-thumb': [240, 240, 'preferred'],
+  'sbi-junior-associate-declaration': [800, 400, 'preferred'],
+};
+for (const p of presets) {
+  const r = pxRules[p.id];
+  if (!r) continue;
+  p.pxW = r[0]; p.pxH = r[1]; p.pxRule = r[2];
+}

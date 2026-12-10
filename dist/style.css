@@ -39,3 +39,12 @@ header.stuck{height:64px;box-shadow:0 8px 22px rgba(24,45,52,.08)}
 .quickcard:hover{transform:translateY(-3px);box-shadow:0 12px 26px rgba(24,45,52,.10);border-color:#a9d6c7}
 .quickcard:hover strong{color:var(--teal)}
 @media (prefers-reduced-motion:reduce){.quickcard{transition:none}.quickcard:hover{transform:none}}
+
+/* phones: 16px stops iOS zooming the page when a field is focused, and 44px is the smallest
+   comfortable tap target for the demo fields and buttons on this page */
+@media(max-width:650px){
+  input,select,textarea,.groupfields input,.groupfields select,.filefields input,.filefields select,.searchwrap input{font-size:16px}
+  input:not([type=checkbox]),select,.primary,.secondary,.textbutton{min-height:44px}
+  input[type=checkbox]{width:24px;height:24px}
+  #language{font-size:16px;min-height:44px}
+}
