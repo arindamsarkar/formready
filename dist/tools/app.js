@@ -375,6 +375,177 @@ function mountPdfRedact(container) {
   };
 }
 
+function mountPdfEdit(container) {
+  const f = state.files[0];
+  const hint = el('p', 'muted', '');
+  container.append(hint);
+  if (!f) { hint.textContent = t('addFirst'); return; }
+  const key = f.name + ':' + f.size;
+  if (!state.pdfEdit || state.pdfEdit.key !== key) state.pdfEdit = { key, slots: [], texts: [], marks: [], images: [], extraBytes: null };
+  const S = state.pdfEdit;
+  const sizes = { main: [], extra: [] };
+  let sel = 0, mode = 'text', pending = null, stroke = null, ptScale = 1, ready = false;
+
+  const bar = el('div', 'pdfbar');
+  const mk = (label) => { const b = el('button', 'secondary', label); b.type = 'button'; return b; };
+  const leftBtn = mk('Move left'), rightBtn = mk('Move right'), rotBtn = mk('Turn the page'), delBtn = mk('Remove the page');
+  bar.append(leftBtn, rightBtn, rotBtn, delBtn);
+  const addRow = el('div', 'pdfbar');
+  const addBtn = mk('Add pages from another PDF');
+  const addInput = el('input'); addInput.type = 'file'; addInput.accept = 'application/pdf'; addInput.hidden = true;
+  addRow.append(addBtn, addInput);
+  const modes = el('div', 'pdfbar');
+  const textBtn = mk('Write words'), drawBtn = mk('Draw with a pen'), picBtn = mk('Put a picture');
+  const picInput = el('input'); picInput.type = 'file'; picInput.accept = 'image/png,image/jpeg'; picInput.hidden = true;
+  modes.append(textBtn, drawBtn, picBtn, picInput);
+  const row = el('div', 'fields');
+  const wl = el('label', 'field widefield'); wl.append(el('span', null, 'What to write'));
+  const textInput = el('input'); textInput.type = 'text'; textInput.placeholder = 'for example Checked and approved'; wl.append(textInput);
+  const sl = el('label', 'field'); sl.append(el('span', null, 'Text size'));
+  const sizeInput = el('input'); sizeInput.type = 'number'; sizeInput.value = '16'; sl.append(sizeInput);
+  row.append(wl, sl);
+  const strip = el('div', 'edstrip');
+  const stage = el('div', 'cropstage');
+  const canvas = el('canvas'); canvas.className = 'cropcanvas';
+  stage.append(canvas);
+  container.append(bar, addRow, modes, row, strip, stage);
+
+  const paint = () => {
+    const g = canvas.getContext('2d');
+    for (const t of S.texts.filter((x) => x.slot === sel)) {
+      g.save(); g.fillStyle = t.colour || '#c0392b'; g.font = (t.size * ptScale) + 'px Helvetica, Arial, sans-serif'; g.fillText(t.text, t.x * ptScale, t.y * ptScale); g.restore();
+    }
+    for (const m of S.marks.filter((x) => x.slot === sel)) {
+      if (m.points.length < 2) continue;
+      g.save(); g.strokeStyle = m.colour || '#c0392b'; g.lineWidth = (m.width || 2) * ptScale; g.lineCap = 'round'; g.beginPath();
+      g.moveTo(m.points[0][0] * ptScale, m.points[0][1] * ptScale);
+      for (const p of m.points.slice(1)) g.lineTo(p[0] * ptScale, p[1] * ptScale);
+      g.stroke(); g.restore();
+    }
+    for (const im of S.images.filter((x) => x.slot === sel)) {
+      g.save(); g.strokeStyle = '#087f70'; g.setLineDash([4, 3]); g.strokeRect(im.x * ptScale, im.y * ptScale, im.w * ptScale, im.w * 0.6 * ptScale); g.restore();
+    }
+  };
+  const say = () => {
+    const what = mode === 'text' ? 'Click on the page where the words should go.' : mode === 'draw' ? 'Drag on the page to draw.' : pending ? 'Click on the page to drop the picture.' : 'Choose a picture, then click on the page.';
+    hint.textContent = 'Page ' + (sel + 1) + ' of ' + S.slots.length + '. ' + what;
+  };
+  const thumbs = async () => {
+    strip.innerHTML = '';
+    for (let i = 0; i < S.slots.length; i++) {
+      const b = el('button', 'thumb' + (i === sel ? ' on' : ''));
+      b.type = 'button';
+      const c = el('canvas'); c.width = 62; c.height = 82;
+      b.append(c, el('span', 'fine', String(i + 1)));
+      b.onclick = () => { sel = Math.max(0, Math.min(S.slots.length - 1, i)); thumbs(); stageRender(); };
+      strip.append(b);
+      const slot = S.slots[i];
+      (async () => {
+        try {
+          const src = slot.src === 'extra' ? S.extraBytes : await E.toBytes(f);
+          const r = await E.renderPdfPages(src, { scale: 1, pages: [slot.index + 1] });
+          const cc = r.pages[0].canvas;
+          const k = Math.min(62 / cc.width, 82 / cc.height);
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, 62, 82);
+          g.drawImage(cc, (62 - cc.width * k) / 2, (82 - cc.height * k) / 2, cc.width * k, cc.height * k);
+        } catch (e) {}
+      })();
+    }
+  };
+  const stageRender = async () => {
+    const slot = S.slots[sel];
+    if (!slot) { hint.textContent = 'No pages left. Add a PDF again.'; return; }
+    const info = (slot.src === 'extra' ? sizes.extra : sizes.main)[slot.index];
+    if (!info) return;
+    const target = Math.min(520, container.clientWidth || 520);
+    const k = target / (info.rotation % 180 === 0 ? info.width : info.height);
+    const r = await E.renderPdfPages(slot.src === 'extra' ? S.extraBytes : await E.toBytes(f), { scale: k, pages: [slot.index + 1] });
+    const src = r.pages[0].canvas;
+    const deg = ((slot.rotate || 0) % 360 + 360) % 360;
+    let out = src;
+    if (deg) {
+      const swap = deg % 180 !== 0;
+      out = document.createElement('canvas');
+      out.width = swap ? src.height : src.width;
+      out.height = swap ? src.width : src.height;
+      const g = out.getContext('2d');
+      g.translate(out.width / 2, out.height / 2); g.rotate((deg * Math.PI) / 180);
+      g.drawImage(src, -src.width / 2, -src.height / 2);
+    }
+    canvas.width = out.width; canvas.height = out.height;
+    canvas.getContext('2d').drawImage(out, 0, 0);
+    ptScale = k;
+    paint(); say();
+  };
+  const load = async () => {
+    sizes.main = await E.pdfPageSizes(await E.toBytes(f));
+    if (!S.slots.length) S.slots = sizes.main.map((x, i) => ({ src: 'main', index: i, rotate: 0 }));
+    ready = true;
+    await thumbs(); await stageRender();
+  };
+  load().catch((e) => { hint.textContent = 'Could not read this PDF: ' + e.message; });
+
+  const setMode = (m) => { mode = m; say(); };
+  textBtn.onclick = () => setMode('text');
+  drawBtn.onclick = () => setMode('draw');
+  picBtn.onclick = () => picInput.click();
+  picInput.onchange = async () => { const pf = picInput.files[0]; if (!pf) return; pending = new Uint8Array(await pf.arrayBuffer()); setMode('pic'); };
+  const swapMarks = (a, b) => {
+    for (const list of [S.texts, S.marks, S.images]) for (const it of list) { if (it.slot === a) it.slot = b; else if (it.slot === b) it.slot = a; }
+  };
+  leftBtn.onclick = () => { if (sel > 0) { const t = S.slots[sel - 1]; S.slots[sel - 1] = S.slots[sel]; S.slots[sel] = t; swapMarks(sel - 1, sel); sel--; thumbs(); stageRender(); } };
+  rightBtn.onclick = () => { if (sel < S.slots.length - 1) { const t = S.slots[sel + 1]; S.slots[sel + 1] = S.slots[sel]; S.slots[sel] = t; swapMarks(sel, sel + 1); sel++; thumbs(); stageRender(); } };
+  rotBtn.onclick = () => { const s0 = S.slots[sel]; if (s0) { s0.rotate = (((s0.rotate || 0) + 90) % 360); stageRender(); } };
+  delBtn.onclick = () => {
+    if (S.slots.length < 2) { hint.textContent = 'That is the only page. Add another PDF first.'; return; }
+    S.slots.splice(sel, 1);
+    S.texts = S.texts.filter((t) => t.slot !== sel).map((t) => (t.slot > sel ? { ...t, slot: t.slot - 1 } : t));
+    S.marks = S.marks.filter((m) => m.slot !== sel).map((m) => (m.slot > sel ? { ...m, slot: m.slot - 1 } : m));
+    S.images = S.images.filter((im) => im.slot !== sel).map((im) => (im.slot > sel ? { ...im, slot: im.slot - 1 } : im));
+    sel = Math.max(0, sel - 1);
+    thumbs(); stageRender();
+  };
+  addBtn.onclick = () => addInput.click();
+  addInput.onchange = async () => {
+    const af = addInput.files[0]; if (!af) return;
+    try {
+      S.extraBytes = new Uint8Array(await af.arrayBuffer());
+      sizes.extra = await E.pdfPageSizes(S.extraBytes);
+      const before = S.slots.length;
+      for (let i = 0; i < sizes.extra.length; i++) S.slots.push({ src: 'extra', index: i, rotate: 0 });
+      sel = before;
+      await thumbs(); await stageRender();
+    } catch (e) { hint.textContent = 'That file could not be read: ' + e.message; }
+  };
+
+  const at = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (canvas.width / r.width);
+    const y = (e.clientY - r.top) * (canvas.height / r.height);
+    return { x: x / ptScale, y: y / ptScale };
+  };
+  canvas.onpointerdown = (e) => {
+    if (!ready) return;
+    const p = at(e);
+    if (mode === 'text') {
+      const text = String(textInput.value || '').trim();
+      if (!text) { hint.textContent = 'Type the words first, then click the page.'; return; }
+      S.texts.push({ slot: sel, text, x: p.x, y: p.y, size: Number(sizeInput.value) || 16, colour: '#c0392b' });
+      paint(); hint.textContent = 'Added "' + text.slice(0, 40) + '" to page ' + (sel + 1) + '.';
+    } else if (mode === 'draw') {
+      stroke = { slot: sel, points: [[p.x, p.y]], width: 2, colour: '#c0392b' };
+      S.marks.push(stroke);
+    } else if (mode === 'pic' && pending) {
+      S.images.push({ slot: sel, bytes: pending, x: p.x, y: p.y, w: 120 });
+      pending = null; paint(); hint.textContent = 'Picture dropped on page ' + (sel + 1) + '.';
+    }
+  };
+  canvas.onpointermove = (e) => { if (!stroke) return; const p = at(e); stroke.points.push([p.x, p.y]); paint(); };
+  canvas.onpointerup = () => { if (stroke) { stroke = null; say(); } };
+  canvas.onpointerleave = () => { if (stroke) { stroke = null; say(); } };
+}
+
 function mountPresent(container) {
   const hint = el('p', 'muted', 'Pick a PDF, then use the arrow keys or the buttons. F goes full screen, Esc comes back.');
   const pick = el('button', 'primary', t('pick'));
@@ -694,6 +865,7 @@ function render() {
   if (tool.custom === 'crop') { const c = el('div'); panel.append(c); mountCrop(c); }
   if (tool.custom === 'redact') { const c = el('div'); panel.append(c); mountRedact(c); }
   if (tool.custom === 'pdfredact') { const c = el('div'); panel.append(c); mountPdfRedact(c); }
+  if (tool.custom === 'pdfedit') { const c = el('div'); panel.append(c); mountPdfEdit(c); }
 
   if (tool.fields && tool.fields.length) {
     const form = el('div', 'fields');
@@ -774,6 +946,7 @@ async function doRun(tool) {
   if (tool.custom === 'crop') opts.cropRect = state.cropRect;
   if (tool.custom === 'redact') opts.boxes = state.boxes || [];
   if (tool.custom === 'pdfredact') opts.boxes = state.pdfBoxes || [];
+  if (tool.custom === 'pdfedit') opts.edit = state.pdfEdit || null;
   state.busy = true; status.textContent = t('running');
   const log = (m) => { status.textContent = m; };
   try {

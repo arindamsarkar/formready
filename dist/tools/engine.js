@@ -6664,6 +6664,77 @@ async function cryptLib() {
   return cryptLibMod;
 }
 
+export async function pdfPageSizes(bytes) {
+  const doc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
+  return doc.getPages().map((pg) => {
+    const { width, height } = pg.getSize();
+    const rotation = ((pg.getRotation().angle % 360) + 360) % 360;
+    return { width, height, rotation };
+  });
+}
+
+function pdfPoint(x, y, size, rot) {
+  const W = size.width, H = size.height;
+  if (rot === 90) return { px: y, py: x };
+  if (rot === 180) return { px: W - x, py: y };
+  if (rot === 270) return { px: W - y, py: H - x };
+  return { px: x, py: H - y };
+}
+
+export async function editPdf(mainBytes, extraBytes, plan = {}) {
+  const main = await L.PDFDocument.load(mainBytes, { ignoreEncryption: true });
+  const extra = extraBytes ? await L.PDFDocument.load(extraBytes, { ignoreEncryption: true }) : null;
+  const slots = (plan.slots || []).filter((s) => s && (s.src === 'extra' ? extra : main));
+  const use = slots.length ? slots : main.getPageIndices().map((i) => ({ src: 'main', index: i, rotate: 0 }));
+  const out = await L.PDFDocument.create();
+  const sizes = [];
+  for (const s of use) {
+    const from = s.src === 'extra' ? extra : main;
+    const [pg] = await out.copyPages(from, [s.index]);
+    out.addPage(pg);
+    const cur = ((pg.getRotation().angle % 360) + 360) % 360;
+    const rot = ((cur + (s.rotate || 0)) % 360 + 360) % 360;
+    if (rot !== cur) pg.setRotation(L.degrees(rot));
+    const { width, height } = pg.getSize();
+    sizes.push({ width, height, rotation: rot });
+  }
+  const pages = out.getPages();
+  const font = await out.embedFont(L.StandardFonts.Helvetica);
+  const colour = (hex) => { const c = hexToRgb(hex || '#c0392b'); return L.rgb(c.r / 255, c.g / 255, c.b / 255); };
+  for (const t of plan.texts || []) {
+    const pg = pages[t.slot]; const size = sizes[t.slot];
+    if (!pg || !size) continue;
+    const text = String(t.text || '').slice(0, 400);
+    if (!text.trim()) continue;
+    const { px, py } = pdfPoint(t.x, t.y, size, size.rotation);
+    pg.drawText(text, { x: px, y: py, size: Math.max(6, Math.min(96, Number(t.size) || 14)), font, color: colour(t.colour) });
+  }
+  for (const m of plan.marks || []) {
+    const pg = pages[m.slot]; const size = sizes[m.slot];
+    if (!pg || !size) continue;
+    const pts = (m.points || []).map((pt) => pdfPoint(pt[0], pt[1], size, size.rotation));
+    for (let i = 1; i < pts.length; i++) {
+      pg.drawLine({
+        start: { x: pts[i - 1].px, y: pts[i - 1].py }, end: { x: pts[i].px, y: pts[i].py },
+        thickness: Math.max(0.5, Math.min(24, Number(m.width) || 2)), color: colour(m.colour), lineCap: L.LineCapStyle.Round,
+      });
+    }
+  }
+  for (const im of plan.images || []) {
+    const pg = pages[im.slot]; const size = sizes[im.slot];
+    if (!pg || !size || size.rotation !== 0) continue;
+    const b = im.bytes;
+    const png = b && b[0] === 0x89 && b[1] === 0x50;
+    const img = png ? await out.embedPng(b) : await out.embedJpg(b);
+    const w = Math.max(12, Number(im.w) || 120);
+    const h = (img.height / img.width) * w;
+    const { px, py } = pdfPoint(im.x, im.y, size, size.rotation);
+    pg.drawImage(img, { x: px, y: py - h, width: w, height: h });
+  }
+  const bytes = await out.save();
+  return { bytes, pages: out.getPageCount() };
+}
+
 export async function lockPdf(bytes, opts = {}) {
   const mode = opts.mode || 'lock';
   const { PDFDocument } = await cryptLib();

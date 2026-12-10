@@ -3574,6 +3574,29 @@ export const tools = [
     },
   },
   {
+    slug: 'pdf-editor', cat: 'pdf', name: 'Edit a PDF', nameBn: 'PDF সম্পাদনা করুন', nameHi: 'PDF संपादित करें',
+    desc: 'Move, remove, turn and add pages, write words on a page, draw a mark, or drop a picture in, then save.',
+    descBn: 'পাতা সরান, মুছুন, ঘোরান, নতুন পাতা যোগ করুন, লেখা লিখুন, দাগ টানুন বা ছবি বসান, তারপর সেভ করুন।',
+    descHi: 'पन्ने आगे-पीछे करें, हटाएँ, घुमाएँ, नए पन्ने जोड़ें, लिखें, निशान बनाएँ या तस्वीर लगाएँ, फिर सहेजें।',
+    accept: 'application/pdf', multiple: false, custom: 'pdfedit',
+    warn: 'Everything happens on this page. What you write or draw sits on top of the page as real text and lines, and the original words and pictures are left as they were.',
+    fields: [],
+    async run({ files, opts }) {
+      const f = files[0];
+      const plan = opts.edit;
+      if (!plan || !plan.slots || !plan.slots.length) throw new Error('Open the PDF and make your changes first.');
+      const r = await E.editPdf(await E.toBytes(f), plan.extraBytes || null, { slots: plan.slots, texts: plan.texts, marks: plan.marks, images: plan.images });
+      const blob = E.toBlob(r.bytes, 'application/pdf');
+      const bits = [];
+      const n = (c, one, many) => c + ' ' + (c === 1 ? one : many);
+      if (plan.texts.length) bits.push(n(plan.texts.length, 'note', 'notes'));
+      if (plan.marks.length) bits.push(n(plan.marks.length, 'mark', 'marks'));
+      if (plan.images.length) bits.push(n(plan.images.length, 'picture', 'pictures'));
+      const note = n(r.pages, 'page', 'pages') + (bits.length ? ', ' + bits.join(', ') : '') + ' · ' + E.fmtKB(blob.size);
+      return [out(E.baseName(f.name) + '-edited.pdf', blob, note)];
+    },
+  },
+  {
     slug: 'pdf-lock', cat: 'pdf', name: 'Lock or unlock a PDF', nameBn: 'PDF লক বা আনলক করুন', nameHi: 'PDF लॉक या अनलॉक करें',
     desc: 'Put a password on a PDF, take one off, or mark it so reader apps skip printing and copying.',
     descBn: 'PDF-এ পাসওয়ার্ড দিন, সরান, বা সবাই খুলতে পারলেও ছাপা ও কপি বন্ধ করুন।',

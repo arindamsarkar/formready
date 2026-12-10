@@ -2598,6 +2598,29 @@ await test('a Word file turns into clean HTML with its parts kept', async () => 
   return r.words + ' words, ' + r.tables + ' table, bold kept';
 });
 
+await test('the editor moves a page, turns it and writes on it', async () => {
+  const doc = await L.PDFDocument.create();
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  ['Page one', 'Page two', 'Page three'].forEach((t) => { const p = doc.addPage([300, 400]); p.drawText(t, { x: 20, y: 300, size: 14, font }); });
+  const before = await doc.save();
+  const r = await E.editPdf(before, null, {
+    slots: [{ src: 'main', index: 2, rotate: 0 }, { src: 'main', index: 0, rotate: 90 }],
+    texts: [{ slot: 0, text: 'Approved by AS', x: 30, y: 40, size: 12, colour: '#c0392b' }],
+    marks: [{ slot: 0, points: [[10, 60], [60, 90], [110, 60]], width: 2, colour: '#087f70' }],
+    images: [],
+  });
+  const back = await L.PDFDocument.load(r.bytes);
+  if (back.getPageCount() !== 2) throw new Error('it came out with ' + back.getPageCount() + ' pages');
+  const html = (await E.pdfToHtml(r.bytes)).html;
+  const first = html.split('<h2>Page 2</h2>')[0];
+  if (!/Page three/.test(first)) throw new Error('the first page is not the one that was moved to the front');
+  if (!/Approved by AS/.test(first)) throw new Error('the words did not land on the page');
+  if (/Page one/.test(first)) throw new Error('a page that should have gone is still there');
+  const rot = back.getPage(1).getRotation().angle;
+  if (((rot % 360) + 360) % 360 !== 90) throw new Error('the turned page reports ' + rot + ' degrees');
+  return '3 pages in, 2 out, order changed, words found, page turned 90';
+});
+
 await test('a locked PDF refuses to open without its password', async () => {
   const doc = await L.PDFDocument.create();
   doc.addPage([300, 200]);
