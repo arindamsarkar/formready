@@ -2476,6 +2476,38 @@ await test('the sound comes out of a video as WAV', async () => {
   return r.seconds.toFixed(2) + ' s, ' + r.sampleRate + ' Hz, ' + r.channels + ' channel';
 });
 
+await test('turning a video a quarter swaps its sides', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const before = await E.videoMeta(f);
+  const r = await E.transformVideo(f, { rotate: 90, bake: true });
+  if (!r.made) throw new Error('the turned file could not be read back');
+  if (r.made.width !== before.height || r.made.height !== before.width) throw new Error('it came out ' + r.made.width + 'x' + r.made.height);
+  return before.width + 'x' + before.height + ' became ' + r.made.width + 'x' + r.made.height;
+});
+
+await test('cropping 10% off each side gives 80% width', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const before = await E.videoMeta(f);
+  const crop = { left: Math.round(before.width * 0.1), top: Math.round(before.height * 0.1), width: Math.round(before.width * 0.8), height: Math.round(before.height * 0.8) };
+  const r = await E.transformVideo(f, { crop });
+  if (!r.made) throw new Error('the cropped file could not be read back');
+  const want = Math.round(before.width * 0.8);
+  if (Math.abs(r.made.width - want) > 2) throw new Error('it came out ' + r.made.width + ' wide, expected about ' + want);
+  return before.width + 'x' + before.height + ' became ' + r.made.width + 'x' + r.made.height;
+});
+
+await test('making a video smaller really is smaller', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const r = await E.transformVideo(f, { quality: 'medium', width: 160 });
+  if (!r.made) throw new Error('the small file could not be read back');
+  if (r.made.width !== 160) throw new Error('it came out ' + r.made.width + ' wide');
+  if (r.bytes.length >= f.size) throw new Error('it got bigger: ' + E.fmtKB(f.size) + ' to ' + E.fmtKB(r.bytes.length));
+  return E.fmtKB(f.size) + ' to ' + E.fmtKB(r.bytes.length) + ' at ' + r.made.width + 'x' + r.made.height;
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

@@ -6309,6 +6309,39 @@ export async function trimVideo(file, { start = 0, end = null, exact = false, on
   } finally { try { await input.dispose(); } catch (e) {} }
 }
 
+export async function transformVideo(file, { rotate = 0, flip = false, crop = null, width = null, height = null, quality = null, bake = false, onProgress = null } = {}) {
+  const M = await mbLib();
+  const info = await videoMeta(file);
+  const webm = /\.webm$/i.test(file.name || '') || /webm/i.test(file.type || '');
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  const output = new M.Output({ format: webm ? new M.WebMOutputFormat() : new M.Mp4OutputFormat(), target: new M.BufferTarget() });
+  const video = {};
+  if (rotate) video.rotate = rotate;
+  if (flip) video.flip = true;
+  if (crop) video.crop = crop;
+  if (width) video.width = Math.round(width);
+  if (height) video.height = Math.round(height);
+  if (width || height) video.fit = 'contain';
+  if (quality) video.quality = new M.Quality(quality);
+  if (bake) video.allowTransformationMetadata = false;
+  if (bake || crop || width || height || quality) video.forceTranscode = true;
+  try {
+    const conv = await M.Conversion.init({ input, output, video, audio: {}, showWarnings: false });
+    if (!conv.isValid) {
+      const why = (conv.discardedTracks || []).map((d) => d.reason).filter(Boolean).join(', ');
+      throw new Error('This video cannot be changed as it is' + (why ? ' (' + why + ')' : '') + '.');
+    }
+    if (onProgress) conv.onProgress = (p) => onProgress(Math.max(0, Math.min(1, p)));
+    await conv.execute();
+    const bytes = new Uint8Array(output.target.buffer);
+    if (!bytes.length) throw new Error('Nothing came out. Try different settings.');
+    const type = webm ? 'video/webm' : 'video/mp4';
+    let made = null;
+    try { made = await videoMeta(new Blob([bytes], { type })); } catch (e) {}
+    return { bytes, type, made, before: info };
+  } finally { try { await input.dispose(); } catch (e) {} }
+}
+
 export async function videoSound(file) {
   const buf = await decodeAudioFile(file);
   return { bytes: audioToWav(buf), seconds: buf.duration, rate: buf.sampleRate, channels: buf.numberOfChannels };

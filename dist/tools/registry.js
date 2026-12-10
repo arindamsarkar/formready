@@ -3268,6 +3268,106 @@ export const tools = [
     },
   },
   {
+    slug: 'video-rotate', cat: 'media', name: 'Turn or mirror a video', nameBn: 'ভিডিও ঘোরান বা উল্টান', nameHi: 'वीडियो घुमाएँ या पलटें',
+    desc: 'A phone video that came out sideways: turn it a quarter, half or three quarters, or mirror it, without touching the picture quality.',
+    descBn: 'ফোনে আড়াআড়ি হয়ে যাওয়া ভিডিও: এক চতুর্থাংশ, অর্ধেক বা তিন চতুর্থাংশ ঘোরান, বা আয়নার মতো উল্টান, ছবির মান না কমিয়ে।',
+    descHi: 'फ़ोन में तिरछा बना वीडियो: एक चौथाई, आधा या तीन चौथाई घुमाएँ, या आईने की तरह पलटें, तस्वीर की गुणवत्ता बिना घटाए।',
+    accept: 'video/*', multiple: false,
+    warn: 'By default the turn is written as a note inside the file, which is instant and loses nothing. Some old players ignore that note; pick the second option to burn the turn into the picture instead.',
+    fields: [
+      { name: 'angle', label: 'Turn', type: 'select', value: '90', options: [
+        { v: '90', label: 'A quarter turn right' },
+        { v: '180', label: 'Half turn' },
+        { v: '270', label: 'A quarter turn left' },
+        { v: '0', label: 'Do not turn it' },
+      ] },
+      { name: 'flip', label: 'Mirror it left to right', type: 'check' },
+      { name: 'how', label: 'How', type: 'select', wide: true, value: 'note', options: [
+        { v: 'note', label: 'Fast: written as a note in the file (no quality loss)' },
+        { v: 'bake', label: 'Safe: burned into the picture (re-encoded once)' },
+      ] },
+    ],
+    async run({ files, opts, log }) {
+      const f = files[0];
+      const rotate = Number(opts.angle) || 0;
+      const flip = !!opts.flip;
+      if (!rotate && !flip) throw new Error('Pick a turn or the mirror first.');
+      const bake = (opts.how || 'note') === 'bake';
+      const r = await E.transformVideo(f, { rotate, flip, bake, onProgress: (p) => log && log('Turning the video… ' + Math.round(p * 100) + '%') });
+      const ext = r.type === 'video/webm' ? 'webm' : 'mp4';
+      const blob = E.toBlob(r.bytes, r.type);
+      const size = r.made ? r.made.width + 'x' + r.made.height : '';
+      return [out(E.baseName(f.name) + '-turned.' + ext, blob, (rotate ? rotate + ' degrees' : '') + (rotate && flip ? ' and ' : '') + (flip ? 'mirrored' : '') + (size ? ' · now ' + size : '') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'video-crop', cat: 'media', name: 'Crop a video', nameBn: 'ভিডিও ক্রপ করুন', nameHi: 'वीडियो क्रॉप करें',
+    desc: 'Cut away the edges of a video: trim a strip off the sides or the top, or take out a subject and leave the rest.',
+    descBn: 'ভিডিওর ধার কেটে ফেলুন: পাশ বা উপর থেকে ফালি বাদ দিন, বা বিষয়টা রেখে বাকিটা বাদ দিন।',
+    descHi: 'वीडियो के किनारे काटें: किनारे या ऊपर से पट्टी हटाएँ, या विषय रखकर बाकी हटा दें।',
+    accept: 'video/*', multiple: false,
+    warn: 'Cropping re-encodes the picture once, so the file is rebuilt. The sound is copied over untouched.',
+    fields: [
+      { name: 'left', label: 'Cut from the left (%)', type: 'number', value: 0 },
+      { name: 'right', label: 'Cut from the right (%)', type: 'number', value: 0 },
+      { name: 'top', label: 'Cut from the top (%)', type: 'number', value: 0 },
+      { name: 'bottom', label: 'Cut from the bottom (%)', type: 'number', value: 0 },
+    ],
+    async run({ files, opts, log }) {
+      const f = files[0];
+      const pct = (v) => Math.min(45, Math.max(0, Number(v) || 0));
+      const l = pct(opts.left), r = pct(opts.right), t = pct(opts.top), b = pct(opts.bottom);
+      if (!l && !r && !t && !b) throw new Error('Say how much to cut off at least one side.');
+      const info = await E.videoMeta(f);
+      const crop = {
+        left: Math.round(info.width * l / 100),
+        top: Math.round(info.height * t / 100),
+        width: Math.max(16, Math.round(info.width * (100 - l - r) / 100)),
+        height: Math.max(16, Math.round(info.height * (100 - t - b) / 100)),
+      };
+      const out2 = await E.transformVideo(f, { crop, onProgress: (p) => log && log('Cropping the video… ' + Math.round(p * 100) + '%') });
+      const ext = out2.type === 'video/webm' ? 'webm' : 'mp4';
+      const blob = E.toBlob(out2.bytes, out2.type);
+      const size = out2.made ? out2.made.width + 'x' + out2.made.height : '';
+      return [out(E.baseName(f.name) + '-cropped.' + ext, blob, (size ? 'now ' + size : 'cropped') + ' from ' + info.width + 'x' + info.height + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'video-compress', cat: 'media', name: 'Make a video smaller', nameBn: 'ভিডিও ছোট করুন', nameHi: 'वीडियो छोटा करें',
+    desc: 'Bring a video down to a size that will send on WhatsApp or upload in a form, by lowering the quality a little and the size if you want.',
+    descBn: 'ভিডিওর মাপ কমিয়ে হোয়াটসঅ্যাপে পাঠানোর বা ফর্মে আপলোড করার মতো করুন, গুণ একটু কমিয়ে আর চাইলে মাপও ছোট করে।',
+    descHi: 'वीडियो का आकार कम करें ताकि व्हाट्सएप पर जाए या फ़ॉर्म में अपलोड हो, गुणवत्ता थोड़ी घटाकर और चाहें तो माप भी छोटा करके।',
+    accept: 'video/*', multiple: false,
+    warn: 'This re-encodes the picture, so it takes about as long as the video plays. The sound is copied over untouched.',
+    fields: [
+      { name: 'level', label: 'How much smaller', type: 'select', wide: true, value: 'medium', options: [
+        { v: 'light', label: 'A little smaller, still sharp' },
+        { v: 'medium', label: 'Clearly smaller, fine for a phone screen' },
+        { v: 'strong', label: 'Much smaller, softer picture' },
+        { v: 'smallest', label: 'As small as it will go' },
+      ] },
+      { name: 'maxwidth', label: 'Widest side (px, blank keeps the size)', type: 'text', placeholder: 'for example 720' },
+    ],
+    async run({ files, opts, log }) {
+      const f = files[0];
+      const quality = ({ light: 'high', medium: 'medium', strong: 'low', smallest: 'very-low' })[opts.level || 'medium'] || 'medium';
+      const raw = String(opts.maxwidth == null ? '' : opts.maxwidth).trim();
+      const info = await E.videoMeta(f);
+      let width = null;
+      if (raw !== '') {
+        const w = Number(raw);
+        if (!(w > 0)) throw new Error('The width has to be a number of pixels.');
+        if (w < info.width) width = w;
+      }
+      const r = await E.transformVideo(f, { quality, width, onProgress: (p) => log && log('Making it smaller… ' + Math.round(p * 100) + '%') });
+      const ext = r.type === 'video/webm' ? 'webm' : 'mp4';
+      const blob = E.toBlob(r.bytes, r.type);
+      const saved = f.size > 0 ? Math.round((1 - blob.size / f.size) * 100) : 0;
+      const size = r.made ? ' · ' + r.made.width + 'x' + r.made.height : '';
+      return [out(E.baseName(f.name) + '-small.' + ext, blob, E.fmtKB(f.size) + ' to ' + E.fmtKB(blob.size) + (saved > 0 ? ' (' + saved + '% smaller)' : '') + size)];
+    },
+  },
+  {
     slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
     desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
     descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',
