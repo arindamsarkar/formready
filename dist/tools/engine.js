@@ -6707,7 +6707,9 @@ export async function editPdf(mainBytes, extraBytes, plan = {}) {
     const text = String(t.text || '').slice(0, 400);
     if (!text.trim()) continue;
     const { px, py } = pdfPoint(t.x, t.y, size, size.rotation);
-    pg.drawText(text, { x: px, y: py, size: Math.max(6, Math.min(96, Number(t.size) || 14)), font, color: colour(t.colour) });
+    const opts = { x: px, y: py, size: Math.max(6, Math.min(96, Number(t.size) || 14)), font, color: colour(t.colour) };
+    if (size.rotation) opts.rotate = L.degrees(size.rotation);
+    pg.drawText(text, opts);
   }
   for (const m of plan.marks || []) {
     const pg = pages[m.slot]; const size = sizes[m.slot];
@@ -6722,14 +6724,16 @@ export async function editPdf(mainBytes, extraBytes, plan = {}) {
   }
   for (const im of plan.images || []) {
     const pg = pages[im.slot]; const size = sizes[im.slot];
-    if (!pg || !size || size.rotation !== 0) continue;
+    if (!pg || !size) continue;
     const b = im.bytes;
     const png = b && b[0] === 0x89 && b[1] === 0x50;
     const img = png ? await out.embedPng(b) : await out.embedJpg(b);
     const w = Math.max(12, Number(im.w) || 120);
     const h = (img.height / img.width) * w;
-    const { px, py } = pdfPoint(im.x, im.y, size, size.rotation);
-    pg.drawImage(img, { x: px, y: py - h, width: w, height: h });
+    const anchor = pdfPoint(im.x, im.y + h, size, size.rotation);
+    const opts = { x: anchor.px, y: anchor.py, width: w, height: h };
+    if (size.rotation) opts.rotate = L.degrees(size.rotation);
+    pg.drawImage(img, opts);
   }
   const bytes = await out.save();
   return { bytes, pages: out.getPageCount() };

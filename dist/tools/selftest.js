@@ -2621,6 +2621,51 @@ await test('the editor moves a page, turns it and writes on it', async () => {
   return '3 pages in, 2 out, order changed, words found, page turned 90';
 });
 
+await test('words and a picture written on a turned page come out upright', async () => {
+  const out = [];
+  for (const turn of [90, 180, 270]) {
+    const doc = await L.PDFDocument.create();
+    doc.addPage([595, 842]);
+    const before = await doc.save();
+    const tile = E.canvas(60, 30, '#1b4f9c');
+    const tileBytes = new Uint8Array(await (await E.canvasToBlob(tile, 'image/png')).arrayBuffer());
+    const r0 = await E.editPdf(before, null, {
+      slots: [{ src: 'main', index: 0, rotate: turn }],
+      texts: [{ slot: 0, text: 'Upright words on a turned page', x: 40, y: 60, size: 16, colour: '#c0392b' }],
+      images: [{ slot: 0, bytes: tileBytes, x: 40, y: 140, w: 120 }],
+    });
+    const back = await L.PDFDocument.load(r0.bytes);
+    const rot = ((back.getPage(0).getRotation().angle % 360) + 360) % 360;
+    if (rot !== turn) throw new Error('turned ' + turn + ' but the page says ' + rot);
+    const scale = 1.5;
+    const rr = await E.renderPdfPages(r0.bytes, { scale, pages: [1] });
+    const c = rr.pages[0].canvas;
+    const wide = turn === 90 || turn === 270;
+    if (wide && c.width <= c.height) throw new Error('the page turned ' + turn + ' did not render landscape');
+    if (!wide && c.height <= c.width) throw new Error('the page turned 180 did not render portrait');
+    const g = c.getContext('2d');
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    const bbox = (hit) => {
+      let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, n = 0;
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        if (hit(px[i], px[i + 1], px[i + 2])) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      return { n, w: x1 - x0 + 1, h: y1 - y0 + 1, x0, y0 };
+    };
+    const ink = bbox((R, G, B) => R > 90 && R > G + 40 && R > B + 40);
+    if (ink.n < 40) throw new Error('no red words found after turning ' + turn);
+    if (ink.w < ink.h * 2.5) throw new Error('the words came out sideways after turning ' + turn + ': ' + ink.w + ' by ' + ink.h);
+    if (Math.abs(ink.x0 - 40 * scale) > 12 || Math.abs(ink.y0 - (60 - 16) * scale) > 14) throw new Error('the words landed at ' + ink.x0 + ',' + ink.y0 + ' after turning ' + turn);
+    const pic = bbox((R, G, B) => B > 90 && B > R + 40 && B > G + 30);
+    if (pic.n < 500) throw new Error('the picture is missing after turning ' + turn);
+    if (pic.w < pic.h * 1.6) throw new Error('the picture came out sideways after turning ' + turn + ': ' + pic.w + ' by ' + pic.h);
+    if (Math.abs(pic.x0 - 40 * scale) > 12 || Math.abs(pic.y0 - 140 * scale) > 14) throw new Error('the picture landed at ' + pic.x0 + ',' + pic.y0 + ' after turning ' + turn);
+    out.push(turn + 'deg: words ' + ink.w + 'x' + ink.h + ', picture ' + pic.w + 'x' + pic.h);
+  }
+  return out.join('; ');
+});
+
 await test('a locked PDF refuses to open without its password', async () => {
   const doc = await L.PDFDocument.create();
   doc.addPage([300, 200]);
