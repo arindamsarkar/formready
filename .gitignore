@@ -3,3 +3,12 @@ node_modules/
 *.tar.gz
 *.zip
 dist/vendor/
+
+# Local credentials and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
