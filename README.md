@@ -1,10 +1,38 @@
-# FormReady (working name)
+# FormReady
 
-An open-source, browser-only batch file preparation tool. No installed app, account, document upload, or paid API required.
+Free browser tools for getting a file ready: 140 of them, all running inside your own browser tab. Nothing is uploaded, there is no account, and nothing is added to your file.
 
-## Run locally (Windows, macOS, Linux)
+![The FormReady tool hub](docs/screenshots/hub.png)
 
-Install Node.js 20+ and Python 3, then run:
+## What is here
+
+- **140 tools** across images, PDF, text, code, audio and video, and everyday numbers. Each one has its own page, works on a phone, and runs offline once the page has loaded.
+- **PDF work that usually needs paid software**: compress to a KB limit, merge, split, reorder, rotate, crop, resize, add page numbers, headers, watermarks, Bates numbers, redact for real, flatten forms, lock or unlock, compare, extract pictures, turn pages into images, images into a PDF, PowerPoint into a PDF, and LaTeX into a PDF.
+- **Image work for forms**: crop to a KB range or an exact pixel size, rotate and flip, convert format, clean a photographed signature, join a photo and signature sheet, put a screenshot in a device frame, make icons and favicons.
+- **Verified exam presets** for photos, signatures, thumb impressions and declarations, and **certificate PDF presets** for category certificates. See below.
+- **No build step in the browser**: plain HTML, CSS and ES modules. No framework, no tracking script, no external request once the page is open.
+
+![A tool page](docs/screenshots/tool-page.png)
+
+## Verified presets
+
+A preset is only added when a current official notice gives the numbers. Every preset carries the exam, the year, the clause it comes from, a link to the notice, the format, the KB range, the pixel size the portal expects, and the date the rule was last checked. In the app the preset shows all of it, so nobody has to trust a number they cannot see.
+
+- Image presets: SSC GD Constable 2026, WBPSC Clerkship, RRB railway recruitment (CEN 07/2026 and 09/2026), IBPS bank exams, SBI Junior Associate.
+- Certificate PDF presets: RRB (under 400 KB) and IBPS (A4, not over 500 KB).
+- Where a notice gives a minimum KB, the tool will grow the file to reach it, but never past the pixel size the notice asks for. If it cannot reach the minimum honestly, it says so instead of handing over a file that will be rejected.
+
+![A KB result with the page size kept](docs/screenshots/compress-pdf.png)
+
+Every preset names the notice it came from. Check the notice again before you submit: portals change their rules between cycles, and a preset is only as good as the date on it.
+
+## Privacy
+
+Files are opened and processed in the browser tab. There is no upload, no server, no account and no watermark. The only network traffic is the page itself and its libraries, served from the same site. A few heavy pieces (the PDF engines, the PowerPoint renderer, the LaTeX engine, the colouriser model) are fetched only when a tool that needs them is used.
+
+## Run it locally
+
+Install Node.js 20+ and Python 3, then:
 
 ```sh
 git clone https://github.com/arindamsarkar/formready.git
@@ -14,76 +42,32 @@ npm run build
 python -m http.server 8080 --directory dist
 ```
 
-Open http://localhost:8080. On Windows use `py` instead of `python` if needed. Do not open index.html as a file URL: PDF modules need HTTP.
+Open http://localhost:8080. On Windows use `py` instead of `python` if needed. Do not open `index.html` as a file URL: the PDF modules need HTTP.
 
-## Deploy on GitHub Pages
+`npm run build` copies the libraries into `dist/vendor` and downloads the colouriser model (about 71 MB) once. `npm run pages` regenerates the 140 tool pages from `dist/tools/registry.js`.
 
-In the repository settings, open **Pages** and set **Source** to **GitHub Actions**.
-The included `Deploy to GitHub Pages` workflow builds and publishes `dist` on pushes
-to `main`, or when run manually from the Actions tab. It installs dependencies with
-`npm ci` and runs `npm run build`, so the PDF and ZIP libraries are included in the
-site without committing generated vendor files. No API keys or external hosting
-account are needed. The deployed site is viewable by anyone.
+## Tests
 
-For another static host, use `npm ci && npm run build` as the build command and
-`dist` as the publish directory. Uploading the unbuilt `dist` directory will not work.
+Open `/tools/selftest.html` after a build. It runs 217 checks in the browser against real files: image sizing, KB ranges, PDF page boxes, presets, ZIP round trips, text and code tools. Each row says pass or fail with the measured value, so a broken tool is visible without reading code.
 
-## Features
-- Mixed PDF/JPG/PNG/WebP batches: no file-count limit, 200 MB each; the real cap is your device memory. ZIP downloads stream and auto-split into 100 MB parts.
-- Document/photo/signature groups; different per-file limits, measured in decimal KB.
-- Image format conversion, quality search, optional dimensions with white letterboxing.
-- Structure-preserving PDF rewrite; optional image-based compression for larger PDFs.
-- Previews, individual downloads, ZIP with collision-safe filenames and JSON size report.
-- Synthetic 22-file sample batch, accessible responsive layout, ten core-interface languages including RTL Arabic.
-- All dependencies served locally; files are processed in browser memory.
+![A preset that cannot reach its minimum, and says so](docs/screenshots/exam-preset.png)
+
+## Deploy
+
+The included `Deploy to GitHub Pages` workflow builds and publishes `dist` on every push to `main`, or when run from the Actions tab. For another static host, use `npm ci && npm run build` as the build command and `dist` as the publish directory.
 
 ## Honest limits
-This is an MVP, not a guarantee of acceptance by any portal. Review readability and check the receiving website's rules. A size limit is strict (output is below, not equal to the limit). The UI flags impossible limits. Image-based PDF compression removes selectable text, links, forms and accessibility structure; it must be enabled explicitly. PDFs recognized as digitally signed are not rewritten. Encrypted/damaged PDFs are rejected. PDF rasterization is limited to 40 pages. Processing large batches can use substantial memory, especially on mobile. Core interface translations are initial drafts; advanced explanatory text and errors currently fall back to English. Manual cropping, saved presets, comprehensive localization and real-device compatibility testing remain planned.
 
+- Compressing a PDF by rebuilding its pages as pictures removes selectable text, links and form fields. The page box is kept, so the file still prints at its original size, but the text inside becomes an image. The tool says this before you run it.
+- A picture cannot be enlarged into detail that was never there. When a KB floor needs an upscale past the notice's pixel size, the tool refuses and explains.
+- Very large files are limited by your device's memory, not by an arbitrary count.
+- The colouriser downloads a model the first time it is used, so that tool needs a connection once.
+- Presets are research, not a guarantee. The official notice always wins.
 
-## Free tools hub (`dist/tools/`)
+## Libraries
 
-A second page set, reachable from the header ("Free tools"), holds single-purpose tools that share one engine (`dist/tools/engine.js`). Everything runs in the browser: no upload, no account, no paid API.
+pdf-lib (and @cantoo/pdf-lib), pdf.js, fflate, mammoth, mediabunny, svgo, and onnxruntime-web for the colouriser. Licences are kept beside each library in `dist/vendor`. Nothing here is copied from another product.
 
-Current tools (49), all in the browser:
-- Images: resize, crop, rotate/flip, compress to a KB limit or range, images to PDF, photo + signature sheet, convert, adjust (brightness, contrast, colour, blur), border, watermark, join photos, favicon set, colour palette, compare two photos, hide part of a photo.
-- PDF: merge, split, compress to a KB limit, PDF to JPG, remove metadata, watermark, reorder/remove pages and rotate, PDF to text, page numbers, stamp a signature image.
-- Files: make a ZIP, open a ZIP, inspect a file (size, type, dimensions, page count, SHA-256), rename a batch.
-- Data: CSV to JSON and JSON to CSV, clean a CSV, format JSON.
-- Text: fix text (case, spaces, sort and de-duplicate lines, find and replace), count words.
-- Audio and video: still frames from a video (ZIP), waveform image of any audio or video, cut a section or convert to WAV.
-- Everyday: password generator, unit converter, days between dates.
-- Developer: UUIDs, text hashing (SHA-1/256/512), Base64, URL encoding.
-- Design: colour values (HEX, RGB, HSL), CSS gradient with preview.
-- Business: loan EMI, campaign (UTM) link builder.
-- Exam forms: exam presets (see below).
+## Licence
 
-Text-only tools take typed input instead of a file; everything still runs in the browser.
-
-### Exam presets
-`dist/tools/presets.js` holds notice-specific, versioned presets. Each one names the exam, year, the official notice and the exact rule, plus the date it was checked. Two are verified today:
-- SSC GD Constable 2026, notice sections 8.4-8.7: signature uploaded as a JPEG of 10-20 KB; the photograph is captured live on the portal, so there is no photo file to prepare.
-- IBPS 2026-27 calendar: JPEG photograph 20-50 KB plus live capture, with each exam notice giving the final specification.
-
-Add a preset only with a current official notice and its link. Do not add brand-wide presets such as "SSC photo" or "bank form" without one.
-
-### KB targeting
-`compressToMax` binary-searches JPEG quality at each scale and downscales only when quality alone cannot reach the limit, so small files such as a 384x77 signature reach a 6 KB limit instead of failing. `fitToRange` also handles a minimum (for example 10-20 KB) and enlarges the image when the file is too small for the lower bound.
-
-### Self-test
-`dist/tools/selftest.html` runs 47 checks and prints a pass/fail summary at the top when it finishes on synthetic files (a 384x77 signature, a 1200x1600 photo, 3-page and 2-page PDFs) and prints PASS/FAIL per check. Serve `dist` over HTTP and open `/tools/selftest.html`.
-
-### What the media tools deliberately leave out
-The browser can only read media it can play: MP4/H.264 and WebM video, WAV/MP3/AAC audio. There is no MP3 encoder and no video re-encoder, because the free options (lamejs, ffmpeg.wasm) would add tens of megabytes to a page that promises to work offline on a phone, and every paid API is out of scope. So: frames out of a video yes, editing a video or making an MP3 no. Audio output is WAV, which is large but honest.
-
-### Each tool has its own page
-Every tool is served at its own URL, `tools/<slug>.html`, generated from the registry by `npm run pages` (`scripts/build-pages.mjs`). The page carries a plain HTML title, description, how-to and links to the other tools in its category, so search engines can index it without running any JavaScript; the app then takes over in the browser and the page behaves exactly like the hub. Navigation inside the site swaps pages without a reload, and every URL is a real file, so reloading or sharing a link lands on the right tool.
-
-### Adding a tool
-Add an entry to `dist/tools/registry.js` with a slug, category, name (English, Bengali, Hindi), description, accepted file types, a `fields` array for its options, and a `run()` that returns `[{name, blob, note}]`. The page, navigation and result list are generated from the registry, so no HTML is needed. Reuse `engine.js` helpers rather than new dependencies; dependencies must be free and bundled locally by `scripts/vendor.mjs`.
-
-## Contributing
-Please use synthetic files in issues and tests. Never commit personal documents or secrets. Translation contributions are welcome in dist/app.js. Vendor assets can be rebuilt with scripts/vendor.mjs. No telemetry or external processing services should be introduced without explicit user-facing consent.
-
-## License
-MIT for original project code. Third-party packages retain their own licenses in dist/vendor. FormReady is a temporary name pending rebranding.
+MIT. See [LICENSE](LICENSE).
