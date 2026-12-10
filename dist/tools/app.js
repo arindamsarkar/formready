@@ -25,6 +25,7 @@ const UI = {
 let lang = new URLSearchParams(location.search).get('lang') || localStorage.getItem('fr-lang') || 'en';
 if (['en', 'bn', 'hi'].includes(new URLSearchParams(location.search).get('lang'))) localStorage.setItem('fr-lang', new URLSearchParams(location.search).get('lang'));
 const t = (k) => (UI[lang] && UI[lang][k]) || UI.en[k];
+document.documentElement.lang = lang;
 
 const state = { files: [], slots: {}, cropRect: null, results: [], tool: null, busy: false, kept: {} };
 const $ = (s, r = document) => r.querySelector(s);
