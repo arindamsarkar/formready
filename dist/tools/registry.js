@@ -3514,6 +3514,37 @@ export const tools = [
     },
   },
   {
+    slug: 'pdf-lock', cat: 'pdf', name: 'Lock or unlock a PDF', nameBn: 'PDF লক বা আনলক করুন', nameHi: 'PDF लॉक या अनलॉक करें',
+    desc: 'Put a password on a PDF, take one off, or mark it so reader apps skip printing and copying.',
+    descBn: 'PDF-এ পাসওয়ার্ড দিন, সরান, বা সবাই খুলতে পারলেও ছাপা ও কপি বন্ধ করুন।',
+    descHi: 'PDF पर पासवर्ड लगाएँ, हटाएँ, या सबके लिए खुलता रहे पर छापना और कॉपी करना बंद करें।',
+    accept: 'application/pdf', multiple: false,
+    warn: 'The password is typed here and never leaves this page. It stops a casual reader, but a short one can be broken by free tools, so use a longer one for anything private. The printing and copying setting is a request to reader apps, not a lock.',
+    fields: [
+      { name: 'mode', label: 'What to do', type: 'select', wide: true, value: 'lock', options: [
+        { v: 'lock', label: 'Put a password on it' },
+        { v: 'unlock', label: 'Take a password off' },
+        { v: 'restrict', label: 'Mark it: no print or copy' },
+      ] },
+      { name: 'newPass', label: 'The password to open it', type: 'text', secret: true, placeholder: 'at least 4 characters', showFor: ['lock'] },
+      { name: 'oldPass', label: 'The password it has now', type: 'text', secret: true, placeholder: 'leave empty if it already opens without one', showFor: ['unlock'] },
+      { name: 'allowPrint', label: 'Still allow printing', type: 'check', showFor: ['restrict'] },
+      { name: 'allowCopy', label: 'Still allow copying text', type: 'check', showFor: ['restrict'] },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const r = await E.lockPdf(await E.toBytes(f), {
+        mode: opts.mode || 'lock', openPassword: opts.newPass || '', oldPassword: opts.oldPass || '',
+        allowPrinting: opts.allowPrint === 'yes', allowCopying: opts.allowCopy === 'yes',
+      });
+      const blob = E.toBlob(r.bytes, 'application/pdf');
+      const base = E.baseName(f.name);
+      if (r.mode === 'unlock') return [out(base + '-no-password.pdf', blob, 'password gone, ' + r.pages + ' pages · ' + E.fmtKB(blob.size))];
+      if (r.mode === 'restrict') return [out(base + '-restricted.pdf', blob, 'opens for everyone, reader apps asked not to print or copy · ' + E.fmtKB(blob.size))];
+      return [out(base + '-locked.pdf', blob, 'asks for the password to open · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
     slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
     desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
     descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',

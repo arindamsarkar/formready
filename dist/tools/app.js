@@ -709,13 +709,14 @@ function render() {
         input.onchange = () => presetInfo(tool);
       } else if (f.type === 'check') { input = el('input'); input.type = 'checkbox'; input.name = f.name; if (f.value) input.checked = true; }
       else if (f.type === 'color') { input = el('input'); input.type = 'color'; input.name = f.name; input.value = f.value || '#ffffff'; }
-      else { input = el('input'); input.type = f.type === 'number' ? 'number' : 'text'; input.name = f.name; if (f.value != null) input.value = f.value; if (f.placeholder) input.placeholder = f.placeholder; }
+      else { input = el('input'); input.type = f.type === 'number' ? 'number' : (f.secret ? 'password' : 'text'); input.name = f.name; if (f.value != null) input.value = f.value; if (f.placeholder) input.placeholder = f.placeholder; }
       const kept = (state.kept[tool.slug] || {})[f.name];
       if (kept != null) {
         if (f.type === 'check') input.checked = !!kept;
         else input.value = kept;
       }
       const remember = () => {
+        if (f.secret) return;
         if (!state.kept[tool.slug]) state.kept[tool.slug] = {};
         state.kept[tool.slug][f.name] = f.type === 'check' ? input.checked : input.value;
       };

@@ -2549,6 +2549,36 @@ await test('raising a tone 12 semitones doubles its pitch', async () => {
   return 'pitch ' + f + ' Hz, length kept';
 });
 
+await test('a locked PDF refuses to open without its password', async () => {
+  const doc = await L.PDFDocument.create();
+  doc.addPage([300, 200]);
+  const before = await doc.save();
+  const r = await E.lockPdf(before, { mode: 'lock', openPassword: 'open123' });
+  let opened = false;
+  try { await L.PDFDocument.load(r.bytes); opened = true; } catch (e) {}
+  if (opened) throw new Error('it opened without the password');
+  let wrong = '';
+  try { await E.lockPdf(r.bytes, { mode: 'unlock', oldPassword: 'nope' }); } catch (e) { wrong = e.message; }
+  if (!/did not open/.test(wrong)) throw new Error('a wrong password was not refused: ' + wrong);
+  const u = await E.lockPdf(r.bytes, { mode: 'unlock', oldPassword: 'open123' });
+  const plain = await L.PDFDocument.load(u.bytes);
+  if (plain.getPageCount() !== 1) throw new Error('the page did not come back');
+  return 'refused without the password, wrong password refused, unlocked again';
+});
+
+await test('a restricted PDF still opens for everyone', async () => {
+  const doc = await L.PDFDocument.create();
+  doc.addPage([300, 200]);
+  const before = await doc.save();
+  const r = await E.lockPdf(before, { mode: 'restrict' });
+  const raw = new TextDecoder('latin1').decode(r.bytes);
+  if (!/\/Encrypt/.test(raw)) throw new Error('no Encrypt entry, so nothing was restricted');
+  const u = await E.lockPdf(r.bytes, { mode: 'unlock' });
+  const plain = await L.PDFDocument.load(u.bytes);
+  if (plain.getPageCount() !== 1) throw new Error('the page did not come back');
+  return 'encrypted, opens without a password, restrictions can be removed again';
+});
+
 await test('an SVG comes out smaller and still an SVG', async () => {
   const src = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\n  <!-- a note -->\n  <rect x="0" y="0" width="10" height="10" fill="#ff0000" />\n</svg>';
   const r = await E.optimiseSvg(src);

@@ -6528,6 +6528,63 @@ export async function videoSound(file) {
 let SVGO_LIB = null;
 async function svgoLib() { if (!SVGO_LIB) SVGO_LIB = await import('../vendor/svgo.browser.js'); return SVGO_LIB; }
 
+let cryptLibMod = null;
+async function cryptLib() {
+  if (!cryptLibMod) cryptLibMod = await import('../vendor/pdf-lib-crypt.esm.min.js');
+  return cryptLibMod;
+}
+
+export async function lockPdf(bytes, opts = {}) {
+  const mode = opts.mode || 'lock';
+  const { PDFDocument } = await cryptLib();
+  if (mode === 'unlock') {
+    let doc = null;
+    try { doc = await PDFDocument.load(bytes); }
+    catch (e) {
+      const pass = String(opts.oldPassword || '');
+      try { doc = await PDFDocument.load(bytes, { password: pass }); }
+      catch (e2) {
+        if (pass) throw new Error('That password did not open this PDF. Check it and try again.');
+        throw new Error('This PDF needs its password before I can open it. Type it and try again.');
+      }
+    }
+    const outBytes = await doc.save();
+    return { bytes: outBytes, mode: 'unlock', pages: doc.getPageCount() };
+  }
+  let doc = null;
+  try { doc = await PDFDocument.load(bytes); }
+  catch (e) { throw new Error('This PDF is already locked. Use "take a password off" with its password first.'); }
+  let user = '';
+  let owner = '';
+  const permissions = {};
+  if (mode === 'restrict') {
+    permissions.printing = opts.allowPrinting ? 'highResolution' : false;
+    permissions.copying = !!opts.allowCopying;
+    permissions.modifying = false;
+    permissions.annotating = false;
+    permissions.fillingForms = true;
+    permissions.contentAccessibility = true;
+    permissions.documentAssembly = false;
+    const r = crypto.getRandomValues(new Uint8Array(24));
+    owner = b64(r).replace(/[^A-Za-z0-9]/g, '');
+  } else {
+    user = String(opts.openPassword || '');
+    if (!user) throw new Error('Type the password you want to put on this PDF.');
+    if (user.length < 4) throw new Error('Use at least 4 characters, so it is worth having.');
+    owner = user + '-owner-' + user.length;
+    permissions.printing = 'highResolution';
+    permissions.copying = true;
+    permissions.modifying = true;
+    permissions.annotating = true;
+    permissions.fillingForms = true;
+    permissions.contentAccessibility = true;
+    permissions.documentAssembly = true;
+  }
+  doc.encrypt({ userPassword: user, ownerPassword: owner, permissions });
+  const outBytes = await doc.save();
+  return { bytes: outBytes, mode, pages: doc.getPageCount() };
+}
+
 export async function optimiseSvg(text) {
   const m = await svgoLib();
   const opts = { multipass: true, floatPrecision: 2 };
