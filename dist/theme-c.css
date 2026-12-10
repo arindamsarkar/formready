@@ -1,30 +1,64 @@
-/* Direction C: Blue depth. Gradient frame, glassy cards, geometric type, cool contrast. */
-:root{--ink:#0d1b33;--muted:#5a6c8c;--teal:#2563eb;--line:#dbe6ff;--paper:#ffffff;--bg:#eef4ff}
-body{background:linear-gradient(180deg,#e8f0ff 0%,#f7faff 42%,#ffffff 100%);min-height:100vh;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
-header{background:linear-gradient(100deg,#0b1f4b,#1d4ed8 62%,#3b82f6);border-bottom:0;height:78px;box-shadow:0 10px 30px rgba(29,78,216,.22)}
-header .brand{color:#fff}
-header .logo{background:rgba(255,255,255,.16);color:#fff;border-radius:10px;backdrop-filter:blur(4px)}
-header .beta{background:rgba(255,255,255,.18);color:#e6efff}
-header .headright{color:#c9daff}
-header .headright a{color:#fff}
-header select{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.28)}
-h1{font-weight:800;letter-spacing:-1.6px;font-size:46px;background:linear-gradient(92deg,#0b1f4b,#2563eb);-webkit-background-clip:text;background-clip:text;color:transparent}
-.eyebrow{color:#2563eb;letter-spacing:2.4px}
-.intro p{color:#5a6c8c;font-size:16px}
-.pill{background:#e4edff;color:#1d4ed8;border-color:#cfe0ff}
-.steps .active b{background:#2563eb;color:#fff;border-color:#2563eb}
-.steps .active{color:#1d4ed8}
-.drop{background:linear-gradient(140deg,rgba(255,255,255,.9),rgba(238,244,255,.75));border:1.5px dashed #9fc0ff;border-radius:20px;backdrop-filter:blur(6px)}
-.drop:hover{border-color:#2563eb;background:linear-gradient(140deg,#fff,#eaf2ff)}
-.uploadicon{background:#fff;border-color:#cfe0ff;color:#2563eb;border-radius:16px;box-shadow:0 10px 24px rgba(37,99,235,.16)}
-.primary{background:linear-gradient(100deg,#1d4ed8,#3b82f6);border-radius:12px;box-shadow:0 10px 24px rgba(37,99,235,.28)}
-.primary:hover:not(:disabled){filter:brightness(1.05)}
-.secondary{background:#fff;border-color:#cfe0ff;color:#1d4ed8;border-radius:12px}
-.settings,.empty,.file,.result{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.86);backdrop-filter:blur(6px);box-shadow:0 14px 34px rgba(23,55,120,.08)}
-.settings:hover,.file:hover,.result:hover{box-shadow:0 20px 44px rgba(23,55,120,.14)}
-.quickcard{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.9);backdrop-filter:blur(6px);box-shadow:0 14px 34px rgba(23,55,120,.08)}
-.quickcard:hover{box-shadow:0 20px 44px rgba(23,55,120,.16);border-color:#9fc0ff}
-#nav{border:1px solid #dbe6ff;border-radius:18px;background:rgba(255,255,255,.86);backdrop-filter:blur(6px)}
-.navlink.active{background:linear-gradient(100deg,#e4edff,#eef4ff);color:#1d4ed8}
-.badge{background:#e4edff;color:#1d4ed8}
-footer{border-top:1px solid #dbe6ff;color:#5a6c8c}
+/* Direction C - "Blueprint". Technical drawing: measured grid, electric blue, corner brackets, mono labels. */
+:root{--ink:#0a1b33;--muted:#5a6b85;--teal:#1f4bff;--line:#d7e0f0;--paper:#fff;--bg:#f4f7fd}
+body{color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:repeating-linear-gradient(0deg,#e9eff9 0 1px,transparent 1px 24px),repeating-linear-gradient(90deg,#e9eff9 0 1px,transparent 1px 24px),radial-gradient(900px 420px at 50% -10%,#fff 0,rgba(255,255,255,0) 70%),var(--bg)}
+header{background:rgba(255,255,255,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);height:auto;padding:14px 5%;position:sticky;top:0;z-index:20}
+.brand{font-weight:800;letter-spacing:-.6px}
+.logo{background:var(--ink);border-radius:4px}
+.beta{background:var(--teal);color:#fff;border-radius:3px;letter-spacing:1.5px}
+.headright{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--muted)}
+header select{border:1px solid var(--line);border-radius:4px;background:#fff}
+#nav{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 18px 40px rgba(10,27,51,.06)}
+.navcat{font-family:ui-monospace,monospace;font-size:9.5px;letter-spacing:.2em;color:var(--teal)}
+.navlink{border-radius:3px;font-size:13px;border-left:2px solid transparent}
+.navlink:hover{background:#f2f6ff;border-left-color:var(--teal)}
+.navlink.active{background:#eef3ff;color:var(--teal);border-left-color:var(--teal);font-weight:700}
+.hubintro{position:relative;padding:24px 0 26px 20px;border-left:5px solid var(--teal)}
+.hubintro::after{content:"140 TOOLS / 0 UPLOADS / 0 ACCOUNTS";position:absolute;right:0;top:6px;font-family:ui-monospace,monospace;font-size:10px;letter-spacing:.16em;color:var(--muted)}
+.hubintro h1{font-size:clamp(34px,5.2vw,58px);font-weight:800;line-height:1.03;letter-spacing:-.035em;margin:0 0 10px}
+.hubintro p{color:var(--muted);font-size:15px;max-width:54ch}
+.searchwrap.hubsearch{margin:16px 0 4px}
+.searchwrap input{border:1px solid var(--line);border-radius:4px;background:#fff;font-size:15px;padding:13px 14px;box-shadow:0 2px 0 #e6edf9}
+.searchwrap input:focus{outline:2px solid rgba(31,75,255,.45)}
+.drop.suggestdrop{background:#fff;border:1px dashed #b9c9e8;border-radius:4px}
+.hubsec h2{font-family:ui-monospace,monospace;font-size:10.5px;letter-spacing:.2em;color:var(--teal);display:flex;align-items:center;gap:12px;margin:30px 0 14px}
+.hubsec h2::after{content:"";flex:1;height:1px;background:var(--line)}
+.card{position:relative;background:#fff;border:1px solid var(--line);border-radius:4px;padding:16px 18px;overflow:hidden;box-shadow:0 1px 0 #eaf0fb;transition:transform .2s cubic-bezier(.22,.61,.36,1),box-shadow .2s,border-color .2s}
+.card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--teal);transform:scaleY(0);transform-origin:top;transition:transform .22s}
+.card::after{content:"";position:absolute;right:8px;top:8px;width:10px;height:10px;border-top:2px solid var(--teal);border-right:2px solid var(--teal);opacity:0;transition:opacity .2s}
+.card:hover{transform:translateY(-4px);border-color:#c3d3ef;box-shadow:0 16px 34px rgba(10,27,51,.12)}
+.card:hover::before{transform:scaleY(1)}
+.card:hover::after{opacity:1}
+.card h3{font-size:15.5px;font-weight:700}
+.card p{color:var(--muted)}
+.quick h2{font-family:ui-monospace,monospace;font-size:10.5px;letter-spacing:.2em;color:var(--teal)}
+.quickcard{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 1px 0 #eaf0fb}
+.quickcard:hover{transform:translateY(-4px);box-shadow:0 16px 34px rgba(10,27,51,.12);border-color:#c3d3ef}
+.panel{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 22px 44px rgba(10,27,51,.06)}
+.drop{border:1.5px dashed #b9c9e8;border-radius:4px;background:linear-gradient(180deg,#fbfdff,#f4f8ff)}
+.drop:hover{border-color:var(--teal);background:#f7faff}
+.dropicon,.uploadicon{color:var(--teal)}
+.primary{background:var(--teal);color:#fff;border-radius:4px;font-weight:700;box-shadow:0 8px 20px rgba(31,75,255,.28)}
+.primary:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px);box-shadow:0 12px 26px rgba(31,75,255,.36)}
+.secondary{background:#fff;border:1px solid #c3d3ef;color:var(--ink);border-radius:4px}
+.field span,.field label{font-family:ui-monospace,monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.field input,.field select,.field textarea{border:1px solid var(--line);border-radius:4px;background:#fff}
+.field input:focus,.field select:focus{outline:2px solid rgba(31,75,255,.35);border-color:#b9c9e8}
+.warn{background:#fff8e6;border:1px solid #f0d79a;border-left:4px solid #d99b00;border-radius:3px;color:#6b4d00}
+.result{border:1px solid var(--line);border-radius:4px;background:#fff}
+.results h2{font-family:ui-monospace,monospace;letter-spacing:.16em;color:var(--teal)}
+.verdict.ok{color:#0f7a3d}.verdict.bad{color:#b42318}.verdict.warn{color:#8a5b00}
+.prog{background:#e6edf9;border-radius:2px}.prog i{background:var(--teal);border-radius:2px}
+footer{border-top:1px solid var(--line);color:var(--muted);font-family:ui-monospace,monospace;font-size:10px}
+@keyframes drawIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+.hubintro{animation:drawIn .45s cubic-bezier(.22,.61,.36,1) both}
+.card{animation:drawIn .45s cubic-bezier(.22,.61,.36,1) both}
+.card:nth-child(2){animation-delay:.04s}.card:nth-child(3){animation-delay:.08s}.card:nth-child(4){animation-delay:.12s}.card:nth-child(5){animation-delay:.16s}
+.panel,.drop{animation:drawIn .4s cubic-bezier(.22,.61,.36,1) both}
+@media (prefers-reduced-motion:reduce){.hubintro,.card,.panel,.drop{animation:none}.card,.quickcard,.primary{transition:none}}
+@media (max-width:820px){.hubintro::after{position:static;display:block;margin-top:10px}.hubintro{padding-left:14px}}
+
+/* tool pages: the same type scale as the hub, so a tool feels like the same product */
+#main>h1,.toolhead h1{font-size:clamp(27px,3.6vw,40px);line-height:1.05;letter-spacing:-.03em;margin:6px 0 8px}
+#main>h1+p{font-size:15px;max-width:60ch}
+@media (max-width:820px){#main>h1,.toolhead h1{font-size:28px}}
