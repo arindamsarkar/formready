@@ -128,8 +128,12 @@ export const tools = [
         const r = minKB ? await E.fitToRange(img, { minKB, maxKB, format })
           : await E.compressToMax(img, { maxKB, format });
         const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
-        const note = `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)}` + (minKB ? ` · target ${minKB}-${maxKB} KB` : ` · limit ${maxKB} KB`) + grew + (r.overLimit ? ' · could not get under the limit' : '');
-        res.push(out(E.baseName(f.name) + '-small.' + EXT[format], r.blob, note));
+        const note = `${r.width}×${r.height}` + (minKB ? ` · target ${minKB}-${maxKB} KB` : ` · limit ${maxKB} KB`) + grew;
+        const name = (preset ? preset.id : E.baseName(f.name) + '-small') + '.' + EXT[format];
+        const item = out(name, r.blob, note);
+        item.sizeRule = { minKB, maxKB };
+        if (r.overLimit) item.smallestKB = Math.round(r.blob.size / 1024);
+        res.push(item);
       }
       return res;
     },
@@ -588,8 +592,10 @@ export const tools = [
         const r = await E.fitToRange(img, { minKB, maxKB, format: p.format });
         const ok = !r.overLimit && r.blob.size >= E.kb(minKB) && r.blob.size <= E.kb(maxKB);
         const grew = r.scale > 1.05 ? ` · enlarged ${r.scale.toFixed(1)}x to reach ${minKB} KB` : '';
-        res.push(out(E.baseName(f.name) + '-' + p.id + '.jpg', r.blob,
-          `${r.width}×${r.height} · ${E.fmtKB(r.blob.size)} · ${ok ? 'inside' : 'outside'} ${minKB}-${maxKB} KB` + grew));
+        const item = out(p.id + '.jpg', r.blob, `${r.width}×${r.height}` + grew);
+        item.sizeRule = { minKB, maxKB };
+        if (!ok && r.blob.size > E.kb(maxKB)) item.smallestKB = Math.round(r.blob.size / 1024);
+        res.push(item);
       }
       return res;
     },

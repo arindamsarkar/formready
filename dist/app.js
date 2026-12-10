@@ -46,3 +46,31 @@ async function pdfResult(f){const bytes=new Uint8Array(await f.file.arrayBuffer(
 $('#prepare').onclick=async()=>{busy=true;$('#notice').textContent='';$('#progress').hidden=false;$('#progress').max=files.length;$('#progress').value=0;render();for(const f of files){invalidate(f);f.error=false;f.rasterized=false;f.status='processing';updateRow(f);await new Promise(r=>setTimeout(r,10));try{if(!Number.isFinite(f.max)||f.max<=0||f.max>25000||[f.width,f.height].some(n=>!Number.isFinite(n)||n<0||n>8000||!Number.isInteger(n)))throw new Error('invalid');f.result=await(f.pdf?pdfResult(f):imageResult(f));f.outputName=f.file.name.replace(/\.[^.]+$/,'').replace(/[\\/\x00-\x1f]/g,'_')+'-ready.'+(f.format==='jpeg'?'jpg':f.format);f.url=URL.createObjectURL(f.result);f.status=f.rasterized?'reviewStatus':'done'}catch(e){f.status=en[e.message]?e.message:'pdfError';f.error=true}$('#progress').value++;updateRow(f)}busy=false;render();$('#notice').textContent=t('finished')};
 $('#zip').onclick=async()=>{if(busy)return;const ready=files.filter(f=>f.result);if(!ready.length)return;busy=true;render();$('#notice').textContent='';$('#progress').hidden=false;$('#progress').max=ready.length;$('#progress').value=0;const urls=[];try{const PART=100e6;let part=1,zip,chunks,out,zipErr=null;const open=()=>{chunks=[];out=0;zip=new Zip((err,chunk)=>{if(err)zipErr=err;else{chunks.push(chunk);out+=chunk.length}})};const flush=last=>{if(!chunks.length)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type:'application/zip'}));urls.push(a.href);a.download=last&&part===1?'formready-files.zip':'formready-files-part'+part+'.zip';a.click();chunks=[]};open();const used=new Set(),report=[];for(const f of ready){let name=f.outputName,i=2;while(used.has(name))name=f.outputName.replace(/(\.[^.]+)$/,`-${i++}$1`);used.add(name);const entry=new ZipPassThrough(name);zip.add(entry);entry.push(new Uint8Array(await f.result.arrayBuffer()),true);if(zipErr)throw zipErr;report.push({file:name,bytes:f.result.size,limitBytes:Math.floor(f.max*1000),imageBasedPDF:!!f.rasterized});$('#progress').value++;if(out>=PART){zip.end();if(zipErr)throw zipErr;flush(false);part++;open()}}const entry=new ZipPassThrough('formready-report.json');zip.add(entry);entry.push(strToU8(JSON.stringify(report,null,2)),true);zip.end();if(zipErr)throw zipErr;flush(true);if(part>1)$('#notice').textContent=t('zipParts');setTimeout(()=>urls.forEach(u=>URL.revokeObjectURL(u)),60000)}finally{busy=false;render()}};
 $('#demo').onclick=async()=>{if(busy)return;const batch=[];for(let i=1;i<=20;i++){const doc=await PDFLib.PDFDocument.create(),page=doc.addPage([595,842]);page.drawText('SAMPLE DOCUMENT '+i,{x:50,y:760,size:24});page.drawText('Synthetic test file. No personal information.',{x:50,y:710,size:12});batch.push(new File([await doc.save()],`Sample-document-${String(i).padStart(2,'0')}.pdf`,{type:'application/pdf'}))}for(const sign of [false,true]){const c=canvas(sign?900:1200,sign?300:1600),ctx=c.getContext('2d');ctx.fillStyle=sign?'#fff':'#c7dbd2';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#234b40';ctx.font=sign?'italic 90px serif':'bold 85px sans-serif';ctx.fillText(sign?'Sample Signature':'SAMPLE PHOTO',40,sign?170:800);batch.push(new File([await blob(c,'image/png')],sign?'Sample-signature.png':'Sample-photo.png',{type:'image/png'}))}add(batch)};translate();
+
+/* ---- motion: scroll reveals, header, press feedback ---- */
+(() => {
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const SEL = '.file,.result,.settings,.drop,.intro,.privacy,.layout>aside,.queuehead,.empty,.presetinfo,.card,.quickcard';
+  const io = (!reduce && 'IntersectionObserver' in window) ? new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+  }, { rootMargin: '0px 0px -6% 0px' }) : null;
+  let i = 0;
+  const mark = () => {
+    document.querySelectorAll(SEL).forEach((el) => {
+      if (el.dataset.rv) return;
+      el.dataset.rv = '1';
+      if (reduce || !io) { el.classList.add('in'); return; }
+      el.classList.add('reveal');
+      el.style.transitionDelay = Math.min((i++ % 6) * 45, 270) + 'ms';
+      io.observe(el);
+    });
+  };
+  const start = () => { mark(); };
+  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+  setTimeout(start, 400);
+  if ('MutationObserver' in window) new MutationObserver(() => mark()).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('scroll', () => {
+    const h = document.querySelector('header');
+    if (h) h.classList.toggle('stuck', window.scrollY > 12);
+  }, { passive: true });
+})();

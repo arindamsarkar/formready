@@ -103,7 +103,7 @@ export async function fitToRange(img, { minKB = 0, maxKB, format = 'image/jpeg',
   const max = Math.floor(kb(maxKB) * 0.97), min = Math.ceil(kb(minKB || 0) * 1.02);
   const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
   let best = null, scale = 1;
-  for (let up = 0; up < 5; up++) {
+  for (let up = 0; up < 9; up++) {
     const w = Math.round(srcW * scale), h = Math.round(srcH * scale);
     const c = drawImage(img, { width: w, height: h, fit: 'stretch', rotate, bg });
     if (format !== 'image/jpeg') {
@@ -117,10 +117,16 @@ export async function fitToRange(img, { minKB = 0, maxKB, format = 'image/jpeg',
     const hit = await bestQualityAt(c, max, format);
     if (hit && hit.blob.size >= min) return { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
     if (hit) best = { blob: hit.blob, width: w, height: h, quality: hit.quality, scale };
-    if (!hit) { scale *= 0.85; continue; }           /* too big even at low quality: shrink */
+    if (!hit) { scale *= 0.8; continue; }            /* too big even at low quality: shrink */
     if (hit.blob.size < min) { scale *= 1.3; continue; } /* too small: grow */
   }
-  return best || { blob: await canvasToBlob(drawImage(img, { width: srcW, height: srcH, fit: 'stretch', rotate, bg }), format, 0.9), width: srcW, height: srcH, quality: 0.9, scale, overLimit: true };
+  if (best) return best;
+  /* nothing fitted even after shrinking: take the smallest honest attempt instead of the full size */
+  const small = Math.min(320, Math.round(srcW * scale));
+  const c2 = drawImage(img, { width: small, height: Math.round((srcH / srcW) * small), fit: 'stretch', rotate, bg });
+  const tiny = await canvasToBlob(c2, format, 0.45);
+  if (tiny.size <= max) return { blob: tiny, width: small, height: Math.round((srcH / srcW) * small), quality: 0.45, scale: small / srcW };
+  return { blob: tiny, width: small, height: Math.round((srcH / srcW) * small), quality: 0.45, scale: small / srcW, overLimit: true };
 }
 
 /* ---------- PDF ---------- */

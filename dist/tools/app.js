@@ -981,13 +981,16 @@ async function doRun(tool) {
   if (tool.custom === 'redact') opts.boxes = state.boxes || [];
   if (tool.custom === 'pdfredact') opts.boxes = state.pdfBoxes || [];
   if (tool.custom === 'pdfedit') opts.edit = state.pdfEdit || null;
-  state.busy = true; status.textContent = t('running');
+  state.busy = true; status.className = 'status'; status.textContent = t('running');
   const log = (m) => { status.textContent = m; };
   try {
     const out = await tool.run({ files: state.files, slots: state.slots, opts, log });
-    status.textContent = '';
+    let total = 0; for (const r of out) total += r.blob.size;
+    status.className = 'status ok';
+    status.textContent = '✓ ' + (out.length === 1 ? '1 file ready' : out.length + ' files ready') + ' · ' + E.fmtKB(total) + ' · nothing left your device';
     await showResults(out);
   } catch (err) {
+    status.className = 'status bad';
     status.textContent = '✕ ' + (err && err.message ? err.message : String(err));
   } finally { state.busy = false; }
 }
@@ -1021,6 +1024,17 @@ async function showResults(list) {
     row.append(await thumb(r.blob));
     const meta = el('div', 'rmeta');
     meta.append(el('strong', null, r.name), el('span', 'fine', r.note || E.fmtKB(r.blob.size)));
+    if (r.sizeRule) {
+      const kb = r.blob.size / 1024, lo = r.sizeRule.minKB || 0, hi = r.sizeRule.maxKB;
+      const inside = kb >= lo - 0.06 && kb <= hi + 0.06;
+      const range = (lo && lo < hi) ? lo + '-' + hi + ' KB' : 'under ' + hi + ' KB';
+      const v = el('span', 'verdict ' + (inside ? 'ok' : 'bad'));
+      v.textContent = inside
+        ? '✓ ' + E.fmtKB(r.blob.size) + ', inside ' + range + ' - this is what the form wants'
+        : '✕ ' + E.fmtKB(r.blob.size) + ', ' + (kb > hi ? 'over' : 'under') + ' ' + range +
+          (kb > hi ? ' - the smallest this picture can get is ' + (r.smallestKB || Math.round(kb)) + ' KB. Crop it closer, or start from a sharper original.' : ' - it could not be brought up to the minimum; a larger original will work.');
+      meta.append(v);
+    }
     const dl = el('button', 'secondary', t('download'));
     dl.onclick = () => E.download(r.blob, r.name);
     meta.append(dl);
@@ -1049,7 +1063,11 @@ async function showResults(list) {
     all.onclick = async () => {
       const entries = [];
       for (const r of list) entries.push({ name: r.name, bytes: await E.toBytes(r.blob) });
-      E.download(E.toBlob(E.zipFiles(entries), 'application/zip'), 'formready-results.zip');
+      const pv = document.querySelector('[name=preset]');
+      const zn = state.tool && state.tool.slug === 'exam-presets' && pv && pv.value
+        ? 'formready-' + pv.value + '.zip'
+        : 'formready-' + ((state.tool && state.tool.slug) || 'results') + '.zip';
+      E.download(E.toBlob(E.zipFiles(entries), 'application/zip'), zn);
     };
     box.append(all);
   }
@@ -1094,3 +1112,31 @@ document.addEventListener('DOMContentLoaded', () => {
   render();
   if (new URLSearchParams(location.search).get('demo')) setTimeout(runDemo, 50);
 });
+
+/* ---- motion: scroll reveals, header, press feedback ---- */
+(() => {
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const SEL = '.file,.result,.settings,.drop,.intro,.privacy,.layout>aside,.queuehead,.empty,.presetinfo,.card,.quickcard';
+  const io = (!reduce && 'IntersectionObserver' in window) ? new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+  }, { rootMargin: '0px 0px -6% 0px' }) : null;
+  let i = 0;
+  const mark = () => {
+    document.querySelectorAll(SEL).forEach((el) => {
+      if (el.dataset.rv) return;
+      el.dataset.rv = '1';
+      if (reduce || !io) { el.classList.add('in'); return; }
+      el.classList.add('reveal');
+      el.style.transitionDelay = Math.min((i++ % 6) * 45, 270) + 'ms';
+      io.observe(el);
+    });
+  };
+  const start = () => { mark(); };
+  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+  setTimeout(start, 400);
+  if ('MutationObserver' in window) new MutationObserver(() => mark()).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('scroll', () => {
+    const h = document.querySelector('header');
+    if (h) h.classList.toggle('stuck', window.scrollY > 12);
+  }, { passive: true });
+})();

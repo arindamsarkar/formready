@@ -7,3 +7,35 @@
 .presentimg { max-width: 100%; max-height: 78vh; display: block; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
 .presentstage:fullscreen { padding: 0; }
 .presentstage:fullscreen .presentimg { max-height: 100vh; box-shadow: none; }
+
+.status.ok{color:#0a7c3f;font-weight:600}
+.status.bad{color:#a32b1e;font-weight:600}
+.verdict{display:block;font-size:11px;margin-top:6px;font-weight:600;line-height:1.5}
+.verdict.ok{color:#0a7c3f}
+.verdict.bad{color:#a32b1e}
+
+/* ---- motion and finish ---- */
+html{scroll-behavior:smooth}
+.reveal{opacity:0;transform:translateY(14px);transition:opacity .55s cubic-bezier(.22,.61,.36,1),transform .55s cubic-bezier(.22,.61,.36,1)}
+.reveal.in{opacity:1;transform:none}
+.file,.result,.settings,.drop,.privacy,button{transition:transform .18s ease,box-shadow .22s ease,border-color .22s ease,background .22s ease,color .18s ease}
+.file:hover,.result:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(24,45,52,.09);border-color:#cfe3d9}
+.settings:hover{box-shadow:0 10px 26px rgba(24,45,52,.07)}
+button:active{transform:translateY(0) scale(.985)}
+header{transition:height .22s ease,box-shadow .22s ease}
+header.stuck{height:64px;box-shadow:0 8px 22px rgba(24,45,52,.08)}
+.drop:hover{border-color:var(--teal)}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{opacity:1!important;transform:none!important;transition:none!important}.file,.result,.settings,.drop,button,header{transition:none!important}.file:hover,.result:hover{transform:none}}
+
+/* popular tools strip */
+.quick{margin:34px 0 8px}
+.quick h2{font-size:15px;margin:0 0 12px}
+.quickgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:900px){.quickgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.quickgrid{grid-template-columns:1fr}}
+.quickcard{display:block;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px 16px;transition:transform .2s cubic-bezier(.22,.61,.36,1),box-shadow .22s ease,border-color .2s ease}
+.quickcard strong{display:block;font-size:13.5px;margin-bottom:3px}
+.quickcard span{font-size:11.5px;color:var(--muted);line-height:1.45}
+.quickcard:hover{transform:translateY(-3px);box-shadow:0 12px 26px rgba(24,45,52,.10);border-color:#a9d6c7}
+.quickcard:hover strong{color:var(--teal)}
+@media (prefers-reduced-motion:reduce){.quickcard{transition:none}.quickcard:hover{transform:none}}
