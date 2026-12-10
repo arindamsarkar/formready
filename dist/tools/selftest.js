@@ -2696,6 +2696,28 @@ await test('a restricted PDF still opens for everyone', async () => {
   return 'encrypted, opens without a password, restrictions can be removed again';
 });
 
+await test('a PowerPoint deck becomes one PDF page per slide', async () => {
+  const res = await fetch('./_test/deck.pptx');
+  if (!res.ok) throw new Error('the test deck is missing');
+  const file = new File([await res.arrayBuffer()], 'deck.pptx', { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+  const r = await E.pptxToImages(file, { scale: 2 });
+  if (r.count !== 3) throw new Error('it found ' + r.count + ' slides, expected 3');
+  const first = r.slides[0];
+  if (first.width < 1000) throw new Error('the slide came out ' + first.width + ' px wide');
+  const c = first.canvas; const g = c.getContext('2d');
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  let ink = 0;
+  for (let i = 0; i < px.length; i += 4 * 37) if (px[i] < 240 || px[i + 1] < 240 || px[i + 2] < 240) ink++;
+  const frac = ink / (px.length / (4 * 37));
+  if (frac < 0.005) throw new Error('the first slide came out blank (' + (frac * 100).toFixed(2) + '% ink)');
+  const pdf = await E.imagesToPdf(r.slides, { pageSize: 'slide', quality: 0.9, title: 'deck' });
+  const back = await L.PDFDocument.load(pdf);
+  if (back.getPageCount() !== 3) throw new Error('the PDF has ' + back.getPageCount() + ' pages');
+  const box = back.getPage(0).getSize();
+  if (Math.abs(box.width / box.height - 4 / 3) > 0.02) throw new Error('the page is ' + box.width.toFixed(0) + 'x' + box.height.toFixed(0) + ', not slide shaped');
+  return '3 slides at ' + first.width + 'x' + first.height + ', ' + (frac * 100).toFixed(1) + '% ink, PDF 3 pages';
+});
+
 await test('an SVG comes out smaller and still an SVG', async () => {
   const src = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\n  <!-- a note -->\n  <rect x="0" y="0" width="10" height="10" fill="#ff0000" />\n</svg>';
   const r = await E.optimiseSvg(src);

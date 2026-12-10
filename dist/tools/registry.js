@@ -3574,6 +3574,30 @@ export const tools = [
     },
   },
   {
+    slug: 'powerpoint-to-pdf', cat: 'pdf', name: 'PowerPoint to PDF', nameBn: 'PowerPoint থেকে PDF', nameHi: 'PowerPoint से PDF',
+    desc: 'Turn a .pptx into a PDF where every slide fills its page. Each slide can also come out as a PNG picture.',
+    descBn: '.pptx ফাইলকে PDF বানান, প্রতিটি স্লাইড এক পাতা জুড়ে। চাইলে প্রতিটি স্লাইড PNG ছবি হিসেবেও পাবেন।',
+    descHi: '.pptx को PDF बनाएँ, हर स्लाइड एक पूरा पन्ना। चाहें तो हर स्लाइड PNG तस्वीर के रूप में भी मिलेगी।',
+    accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation', multiple: false,
+    warn: 'Each slide is drawn as a picture inside the PDF, so the words are not selectable or searchable. Text, bullets, tables, pictures and common charts come through. SmartArt, animations, 3D effects, embedded video and unusual fonts can look different or go missing.',
+    fields: [
+      { name: 'png', label: 'Also give me each slide as a PNG picture', type: 'check' },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const base = E.baseName(f.name);
+      const r = await E.pptxToImages(f, { scale: 2 });
+      const pdfBytes = await E.imagesToPdf(r.slides, { pageSize: 'slide', quality: 0.9, title: base });
+      const pdfBlob = E.toBlob(pdfBytes, 'application/pdf');
+      const note = r.count + ' slide' + (r.count === 1 ? '' : 's') + ' · ' + E.fmtKB(pdfBlob.size) + ' · each slide is a picture';
+      const results = [out(base + '.pdf', pdfBlob, note)];
+      if (opts.png) for (let i = 0; i < r.slides.length; i++) {
+        results.push(out(base + '-slide-' + (i + 1) + '.png', r.slides[i].blob, r.slides[i].width + '×' + r.slides[i].height + ' picture'));
+      }
+      return results;
+    },
+  },
+  {
     slug: 'pdf-editor', cat: 'pdf', name: 'Edit a PDF', nameBn: 'PDF সম্পাদনা করুন', nameHi: 'PDF संपादित करें',
     desc: 'Move, remove, turn and add pages, write words on a page, draw a mark, or drop a picture in, then save.',
     descBn: 'পাতা সরান, মুছুন, ঘোরান, নতুন পাতা যোগ করুন, লেখা লিখুন, দাগ টানুন বা ছবি বসান, তারপর সেভ করুন।',

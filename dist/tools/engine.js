@@ -167,6 +167,46 @@ export async function imagesToPdf(items, { pageSize = 'a4', margin = 0, quality 
   return doc.save();
 }
 
+let PPTX_LIB = null, PPTX_SHOT = null;
+async function pptxLibs() {
+  if (!PPTX_LIB) PPTX_LIB = await import('../vendor/pptxjs.js');
+  if (!PPTX_SHOT) PPTX_SHOT = await import('../vendor/modern-screenshot.mjs');
+  if (!document.getElementById('pptxcss')) {
+    const link = document.createElement('link');
+    link.id = 'pptxcss'; link.rel = 'stylesheet';
+    link.href = new URL('../vendor/pptxjs.css', import.meta.url).href;
+    document.head.append(link);
+    await new Promise((r) => { link.onload = r; link.onerror = r; setTimeout(r, 3000); });
+  }
+  return { lib: PPTX_LIB, shot: PPTX_SHOT };
+}
+
+export async function pptxToImages(file, { scale = 2, onStep } = {}) {
+  const { lib, shot } = await pptxLibs();
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:fixed;left:-20000px;top:0;width:1200px;background:#fff;';
+  document.body.append(holder);
+  try {
+    const viewer = new lib.PptxViewer(holder, { mode: 'list' });
+    await viewer.load(file);
+    const wraps = [...holder.querySelectorAll('.pptxjs-slide-wrap')];
+    if (!wraps.length) throw new Error('No slides were found in that file.');
+    const slides = [];
+    for (let i = 0; i < wraps.length; i++) {
+      if (onStep) onStep(i + 1, wraps.length);
+      const c = await shot.domToCanvas(wraps[i], { scale, backgroundColor: '#ffffff' });
+      slides.push({ canvas: c, blob: await canvasToBlob(c, 'image/png'), width: c.width, height: c.height });
+    }
+    return { slides, count: slides.length };
+  } finally { holder.remove(); }
+}
+
+export async function pptxToPdf(file, { scale = 2, onStep } = {}) {
+  const r = await pptxToImages(file, { scale, onStep });
+  const bytes = await imagesToPdf(r.slides, { pageSize: 'slide', quality: 0.9, title: String(file.name || 'slides').replace(/\.pptx$/i, '') });
+  return { bytes, count: r.count };
+}
+
 export async function mergePdfs(byteArrays) {
   const out = await L.PDFDocument.create();
   for (const b of byteArrays) {
