@@ -207,6 +207,48 @@ export async function pptxToPdf(file, { scale = 2, onStep } = {}) {
   return { bytes, count: r.count };
 }
 
+let LATEX_WORKER = null;
+async function latexWorker(onStep) {
+  if (LATEX_WORKER) return LATEX_WORKER;
+  if (onStep) onStep('Starting the LaTeX engine');
+  const w = new Worker(new URL('../vendor/latex/swiftlatexpdftex.js', import.meta.url));
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('The LaTeX engine took too long to start.')), 180000);
+    w.onmessage = (ev) => {
+      const d = ev.data || {};
+      if (d.result === 'ok' && !d.cmd) { clearTimeout(t); w.onmessage = null; resolve(); }
+    };
+    w.onerror = (ev) => { clearTimeout(t); reject(new Error('The LaTeX engine could not start: ' + String(ev.message || 'unknown error'))); };
+  });
+  w.postMessage({ cmd: 'settexliveurl', url: new URL('../texlive/', import.meta.url).href });
+  LATEX_WORKER = w;
+  return w;
+}
+
+export async function latexToPdf(source, { onStep } = {}) {
+  const tex = String(source || '');
+  if (!/\\documentclass/.test(tex)) throw new Error('That file has no \\documentclass line, so it is not a complete LaTeX document.');
+  const w = await latexWorker(onStep);
+  if (onStep) onStep('Typesetting');
+  w.postMessage({ cmd: 'writefile', url: 'main.tex', src: tex });
+  w.postMessage({ cmd: 'setmainfile', url: 'main.tex' });
+  const res = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('The LaTeX engine did not finish in time.')), 180000);
+    w.onmessage = (ev) => {
+      const d = ev.data || {};
+      if (d.cmd !== 'compile') return;
+      clearTimeout(t); w.onmessage = null; resolve(d);
+    };
+    w.postMessage({ cmd: 'compilelatex' });
+  });
+  const log = String(res.log || '');
+  if (res.status !== 0 || !res.pdf) {
+    const tail = log.split('\n').filter((l) => l.trim()).slice(-8).join('\n');
+    throw new Error('LaTeX could not typeset this file.' + (tail ? '\n\n' + tail : ''));
+  }
+  return { bytes: new Uint8Array(res.pdf), log };
+}
+
 export async function mergePdfs(byteArrays) {
   const out = await L.PDFDocument.create();
   for (const b of byteArrays) {

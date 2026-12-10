@@ -3598,6 +3598,26 @@ export const tools = [
     },
   },
   {
+    slug: 'latex-to-pdf', cat: 'pdf', name: 'LaTeX to PDF', nameBn: 'LaTeX থেকে PDF', nameHi: 'LaTeX से PDF',
+    desc: 'Typeset a .tex file with a real LaTeX engine running inside this browser and get the PDF back.',
+    descBn: 'এই ব্রাউজারেই চলা আসল LaTeX ইঞ্জিন দিয়ে .tex ফাইল টাইপসেট করুন আর PDF নিয়ে নিন।',
+    descHi: 'इसी ब्राउज़र में चलने वाले असली LaTeX इंजन से .tex फ़ाइल टाइपसेट करें और PDF लें।',
+    accept: '.tex,text/x-tex,text/plain', multiple: false,
+    warn: 'Nothing downloads until you press Run. The first run fetches the engine (1.8 MB), the LaTeX format file (6 MB) and only the packages your file asks for; everything is kept for next time. One file at a time: a \\input or \\include of another file will not find it.',
+    fields: [],
+    async run({ files, log }) {
+      const f = files[0];
+      const tex = await f.text();
+      if (log) log('Starting the LaTeX engine, this is the slow first time');
+      const r = await E.latexToPdf(tex, { onStep: (m) => { if (log) log(m); } });
+      const blob = E.toBlob(r.bytes, 'application/pdf');
+      const pages = await E.pdfPageCount(r.bytes);
+      const warns = (r.log.match(/Warning/g) || []).length;
+      const note = pages + ' page' + (pages === 1 ? '' : 's') + ' · ' + E.fmtKB(blob.size) + (warns ? ' · ' + warns + ' warning' + (warns === 1 ? '' : 's') + ' in the log' : '');
+      return [out(E.baseName(f.name) + '.pdf', blob, note)];
+    },
+  },
+  {
     slug: 'pdf-editor', cat: 'pdf', name: 'Edit a PDF', nameBn: 'PDF সম্পাদনা করুন', nameHi: 'PDF संपादित करें',
     desc: 'Move, remove, turn and add pages, write words on a page, draw a mark, or drop a picture in, then save.',
     descBn: 'পাতা সরান, মুছুন, ঘোরান, নতুন পাতা যোগ করুন, লেখা লিখুন, দাগ টানুন বা ছবি বসান, তারপর সেভ করুন।',

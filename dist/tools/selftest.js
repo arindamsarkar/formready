@@ -2718,6 +2718,20 @@ await test('a PowerPoint deck becomes one PDF page per slide', async () => {
   return '3 slides at ' + first.width + 'x' + first.height + ', ' + (frac * 100).toFixed(1) + '% ink, PDF 3 pages';
 });
 
+await test('a LaTeX file typesets to a real PDF in the browser', async () => {
+  const tex = '\\documentclass{article}\n\\begin{document}\nHello \\textbf{LaTeX}, the sum is $1+1=2$.\n\\end{document}\n';
+  const r = await E.latexToPdf(tex);
+  if (!r.bytes || r.bytes.length < 2000) throw new Error('the PDF came back as ' + (r.bytes ? r.bytes.length : 0) + ' bytes');
+  const head = new TextDecoder('latin1').decode(r.bytes.slice(0, 5));
+  if (head !== '%PDF-') throw new Error('that is not a PDF');
+  const pages = await E.pdfPageCount(r.bytes);
+  if (pages !== 1) throw new Error('it made ' + pages + ' pages');
+  const ex = await E.pdfToHtml(r.bytes);
+  const words = String(ex.text || '') + ' ' + String(ex.html || '');
+  if (!/Hello/.test(words)) throw new Error('the words are not in the PDF (' + words.length + ' characters came out)');
+  return pages + ' page, ' + E.fmtKB(r.bytes.length) + ', words found';
+});
+
 await test('an SVG comes out smaller and still an SVG', async () => {
   const src = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\n  <!-- a note -->\n  <rect x="0" y="0" width="10" height="10" fill="#ff0000" />\n</svg>';
   const r = await E.optimiseSvg(src);
