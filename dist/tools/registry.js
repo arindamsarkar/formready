@@ -1,5 +1,5 @@
 import * as E from './engine.js';
-import { presets } from './presets.js';
+import { presets, pdfPresets } from './presets.js';
 
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const FORMATS = [
@@ -492,12 +492,20 @@ export const tools = [
     descBn: 'পাতাগুলো ছবি করে PDF নির্দিষ্ট KB-র নিচে আনুন।',
     descHi: 'पन्नों को तस्वीर बनाकर PDF को तय KB से नीचे लाएँ।',
     accept: 'application/pdf', multiple: false,
-    fields: [{ name: 'maxKB', label: 'Maximum KB', type: 'number', value: 200 }],
+    fields: [
+      { name: 'preset', label: 'Certificate preset (optional)', type: 'select', value: '', options: [{ v: '', label: 'No preset - my own limit' }, ...pdfPresets.map((p) => ({ v: p.id, label: p.label }))] },
+      { name: 'maxKB', label: 'Maximum KB', type: 'number', value: 200 },
+    ],
     warn: 'This turns pages into images: selectable text, links and form fields are lost. Check readability before uploading.',
     async run({ files, opts, log }) {
       const f = files[0]; const bytes = await E.toBytes(f);
-      const r = await E.compressPdfToMax(bytes, { maxKB: +opts.maxKB, onStep: (s) => log(`Trying ${s.dpi} dpi at quality ${s.quality.toFixed(2)} → ${E.fmtKB(s.size)}`) });
-      return [pdfBytes(r.bytes, E.baseName(f.name) + '-small.pdf', `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi` + (r.overLimit ? ' · could not get under the limit' : ''))];
+      const p = pdfPresets.find((x) => x.id === opts.preset);
+      const maxKB = p ? p.maxKB : +opts.maxKB;
+      const r = await E.compressPdfToMax(bytes, { maxKB, onStep: (s) => log(`Trying ${s.dpi} dpi at quality ${s.quality.toFixed(2)} → ${E.fmtKB(s.size)}`) });
+      const name = p ? p.id + '.pdf' : E.baseName(f.name) + '-small.pdf';
+      const item = pdfBytes(r.bytes, name, `${E.fmtKB(r.bytes.length)} at ${r.dpi} dpi`);
+      item.sizeRule = { minKB: p ? p.minKB : 0, maxKB };
+      return [item];
     },
   },
   {
@@ -3624,7 +3632,7 @@ export const tools = [
     },
   },
   {
-    slug: 'colourise-photo', cat: 'images', name: 'Colourise an old photo', nameBn: 'পুরনো ছবিতে রং দিন', nameHi: 'पुरानी तस्वीर में रंग भरें',
+    slug: 'colourise-photo', cat: 'image', name: 'Colourise an old photo', nameBn: 'পুরনো ছবিতে রং দিন', nameHi: 'पुरानी तस्वीर में रंग भरें',
     desc: 'A real colourising network runs here in the page and guesses believable colours for a black and white photo.',
     descBn: 'আসল রঙ করার নেটওয়ার্ক এই পাতাতেই চলে, সাদা-কালো ছবিতে বিশ্বাসযোগ্য রং আন্দাজ করে।',
     descHi: 'असली रंग भरने वाला नेटवर्क इसी पन्ने पर चलता है और सफ़ेद-काली तस्वीर में भरोसेमंद रंग का अंदाज़ा लगाता है।',

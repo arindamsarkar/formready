@@ -1,5 +1,5 @@
 import { tools, cats, toolBySlug } from './registry.js';
-import { presets } from './presets.js';
+import { presets, pdfPresets } from './presets.js';
 import * as E from './engine.js';
 
 const UI = {
@@ -198,7 +198,8 @@ function fileRow(f, i) {
 function presetInfo(tool) {
   const sel = document.querySelector('[name=preset]');
   const box = document.querySelector('#presetinfo'); if (!sel || !box) return;
-  const p = presets.find((x) => x.id === sel.value);
+  const list = (tool && tool.slug === 'compress-pdf') ? pdfPresets : presets;
+  const p = list.find((x) => x.id === sel.value);
   box.innerHTML = '';
   if (!p) return;
   box.append(el('strong', null, p.exam + ' · ' + p.minKB + '–' + p.maxKB + ' KB ' + (p.kind === 'signature' ? 'signature' : p.kind === 'photo' ? 'photo' : '')));
@@ -1030,7 +1031,7 @@ async function showResults(list) {
       const range = (lo && lo < hi) ? lo + '-' + hi + ' KB' : 'under ' + hi + ' KB';
       const v = el('span', 'verdict ' + (inside ? 'ok' : 'bad'));
       v.textContent = inside
-        ? '✓ ' + E.fmtKB(r.blob.size) + ', inside ' + range + ' - this is what the form wants'
+        ? '✓ ' + E.fmtKB(r.blob.size) + ', ' + (lo ? 'inside ' + range : 'under the ' + hi + ' KB limit') + ' - this is what the form wants'
         : '✕ ' + E.fmtKB(r.blob.size) + ', ' + (kb > hi ? 'over' : 'under') + ' ' + range +
           (kb > hi ? ' - the smallest this picture can get is ' + (r.smallestKB || Math.round(kb)) + ' KB. Crop it closer, or start from a sharper original.' : ' - it could not be brought up to the minimum; a larger original will work.');
       meta.append(v);
@@ -1150,3 +1151,6 @@ document.addEventListener('DOMContentLoaded', () => {
   l.href = (location.pathname.includes('/tools/') ? '../' : '') + 'theme-' + th + '.css';
   document.head.append(l);
 })();
+
+/* the hub has its own search; drop the duplicate in the sidebar */
+if (document.querySelector('#hubsearch')) { const n = document.querySelector('#navsearch'); if (n && n.closest('.searchwrap')) n.closest('.searchwrap').remove(); }

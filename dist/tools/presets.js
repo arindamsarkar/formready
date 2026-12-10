@@ -195,3 +195,33 @@ export const presets = [
     verified: '',
   },
 ];
+
+/* Category certificate PDFs. Same rule: every number carries its notice, clause and checked date. */
+export const pdfPresets = [
+  {
+    id: "rrb-cen-2026-certificate",
+    label: "RRB railway recruitment (2026 CENs) - category certificate",
+    exam: "RRB railway recruitment (2026 CENs)",
+    kind: "pdf",
+    minKB: 0,
+    maxKB: 400,
+    notice: "Railway Recruitment Boards, Ministry of Railways: Para 14.5.2",
+    url: "https://rrb.indianrailways.gov.in/chandigarh/image/1791999622770Final_CEN_07-2026_14.10.2026_English.pdf/examsDocuments",
+    note: "PDF only, under 400 KB.",
+    verified: "2026-12-10",
+    status: "verified",
+  },
+  {
+    id: "ibps-crp-certificate",
+    label: "IBPS bank exams (PO and Clerk) - category certificate",
+    exam: "IBPS bank exams (PO and Clerk)",
+    kind: "pdf",
+    minKB: 0,
+    maxKB: 500,
+    notice: "Institute of Banking Personnel Selection: Annexure III / Annexure IV",
+    url: "https://www.ibps.in/wp-content/uploads/Detailed-Notification_CRP-PO-XVI_Final_V1_30.06.2026.pdf",
+    note: "PDF only, A4 page, not over 500 KB.",
+    verified: "2026-12-10",
+    status: "verified",
+  },
+];
