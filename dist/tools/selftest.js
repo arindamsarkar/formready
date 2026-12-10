@@ -2549,6 +2549,88 @@ await test('raising a tone 12 semitones doubles its pitch', async () => {
   return 'pitch ' + f + ' Hz, length kept';
 });
 
+await test('an SVG comes out smaller and still an SVG', async () => {
+  const src = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\n  <!-- a note -->\n  <rect x="0" y="0" width="10" height="10" fill="#ff0000" />\n</svg>';
+  const r = await E.optimiseSvg(src);
+  if (!/<svg/.test(r.data)) throw new Error('the result is not an SVG');
+  if (r.after >= r.before) throw new Error('it did not get smaller: ' + r.before + ' to ' + r.after);
+  return r.before + ' to ' + r.after + ' bytes';
+});
+
+await test('an Ed25519 key comes out in OpenSSH form', async () => {
+  const k = await E.ed25519Keys('test@example');
+  if (!k.publicKey.startsWith('ssh-ed25519 ')) throw new Error('the public key starts with ' + k.publicKey.slice(0, 20));
+  if (!k.privateKey.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')) throw new Error('the private key is not in OpenSSH form');
+  return k.publicKey.slice(0, 30) + '...';
+});
+
+await test('an SVG with an undeclared rdf block still gets tidied', async () => {
+  const src = '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\n<metadata><rdf:RDF><rdf:Description>made somewhere</rdf:Description></rdf:RDF></metadata>\n<rect x="0" y="0" width="10" height="10" fill="#00ff00" />\n</svg>';
+  const r = await E.optimiseSvg(src);
+  if (!/<svg/.test(r.data)) throw new Error('the result is not an SVG');
+  return 'tidied ' + r.before + ' to ' + r.after + ' bytes';
+});
+
+await test('an RSA key puts its numbers in the order ssh-keygen reads', async () => {
+  const k = await E.rsaKeys(2048, 'test@example');
+  const body = Uint8Array.from(atob(k.privateKey.split('\n').filter((l) => l && !l.startsWith('-----')).join('')), (c) => c.charCodeAt(0));
+  const dv = new DataView(body.buffer);
+  let at = 15;
+  const u32 = () => { const v = dv.getUint32(at); at += 4; return v; };
+  const str = () => { const n = u32(); const v = body.slice(at, at + n); at += n; return v; };
+  const mp = () => { const v = str(); if (v[0] & 0x80) throw new Error('a number has its top bit set with no zero byte in front'); return v; };
+  str(); str(); str(); u32();
+  const pub = str(); const priv = str();
+  if (priv[0] !== priv[4] || priv[1] !== priv[5] || priv[2] !== priv[6] || priv[3] !== priv[7]) throw new Error('the two check numbers differ');
+  let at2 = 8;
+  const pv = new DataView(priv.buffer, priv.byteOffset, priv.byteLength);
+  const u32b = () => { const v = pv.getUint32(at2); at2 += 4; return v; };
+  const strb = () => { const n = u32b(); const v = priv.slice(at2, at2 + n); at2 += n; return v; };
+  const mpb = () => { const v = strb(); if (v[0] & 0x80) throw new Error('a private number has its top bit set with no zero byte in front'); return v; };
+  const type = strb();
+  if (String.fromCharCode(...type) !== 'ssh-rsa') throw new Error('the key type reads ' + String.fromCharCode(...type));
+  const [n, e, d, iq, pp, qq] = [mpb(), mpb(), mpb(), mpb(), mpb(), mpb()];
+  const big = (v) => BigInt('0x' + Array.from(v).map((x) => x.toString(16).padStart(2, '0')).join(''));
+  if (big(n) !== big(pp) * big(qq)) throw new Error('n is not p times q');
+  if (big(e) !== 65537n) throw new Error('the public exponent is not 65537');
+  if (big(d) <= 1n) throw new Error('the private exponent is empty');
+  if ((big(iq) * big(qq)) % big(pp) !== 1n) throw new Error('the crt coefficient does not fit p and q');
+  let at3 = 0;
+  const pubdv = new DataView(pub.buffer, pub.byteOffset, pub.byteLength);
+  const u32c = () => { const v = pubdv.getUint32(at3); at3 += 4; return v; };
+  const strc = () => { const m = u32c(); const v = pub.slice(at3, at3 + m); at3 += m; return v; };
+  const mpub = () => { const v = strc(); if (v[0] & 0x80) throw new Error('the public number has its top bit set with no zero byte in front'); return v; };
+  const ptype = strc();
+  if (String.fromCharCode(...ptype) !== 'ssh-rsa') throw new Error('the public key type reads ' + String.fromCharCode(...ptype));
+  const pe = mpub(); const pn = mpub();
+  if (String.fromCharCode(...pe) !== String.fromCharCode(...e)) throw new Error('the public exponent differs from the private one');
+  if (String.fromCharCode(...pn) !== String.fromCharCode(...n)) throw new Error('the public modulus differs from the private one');
+  return '2048 bit, n matches p times q, public part matches';
+});
+
+await test('a PDF turns into a page with its words in it', async () => {
+  const doc = await L.PDFDocument.create();
+  const page = doc.addPage([300, 200]);
+  page.drawText('Hello from the PDF', { x: 20, y: 100, size: 14 });
+  const bytes = await doc.save();
+  const r = await E.pdfToHtml(bytes);
+  if (!/Hello from the PDF/.test(r.html)) throw new Error('the words did not come through');
+  if (!/<html/i.test(r.html)) throw new Error('that is not an HTML page');
+  return 'one page, words found';
+});
+
+await test('a note lands on a PDF and the pages stay', async () => {
+  const doc = await L.PDFDocument.create();
+  doc.addPage([300, 200]);
+  doc.addPage([300, 200]);
+  const before = await doc.save();
+  const r = await E.annotatePdf(before, { text: 'Checked by me', page: 2, size: 12, colour: '#c0392b', where: 'bottom-right' });
+  const after = await L.PDFDocument.load(r.bytes);
+  if (after.getPageCount() !== 2) throw new Error('the page count changed to ' + after.getPageCount());
+  if (r.bytes.length <= before.length) throw new Error('the note did not get written');
+  return '2 pages kept, ' + E.fmtKB(before.length) + ' to ' + E.fmtKB(r.bytes.length);
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

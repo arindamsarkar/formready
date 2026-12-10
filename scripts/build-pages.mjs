@@ -36,7 +36,7 @@ const tools = starts.map((m, i) => {
 const head = (title, desc, extra = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="${esc(desc)}">
 <title>${esc(title)}</title>
-<link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="tools.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2016%2016%22%3E%3Crect%20width=%2216%22%20height=%2216%22%20rx=%223%22%20fill=%22%23087f70%22/%3E%3C/svg%3E"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="tools.css">
 ${extra}</head><body>`;
 
 const header = `<header><a class="brand" id="home" href="../index.html"><span class="logo">f<span>\u2197</span></span>FormReady<span class="beta">BETA</span></a>

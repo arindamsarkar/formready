@@ -3426,6 +3426,94 @@ export const tools = [
     },
   },
   {
+    slug: 'svg-optimise', cat: 'design', name: 'Tidy up an SVG', nameBn: 'SVG ছোট ও পরিষ্কার করুন', nameHi: 'SVG छोटा और साफ़ करें',
+    desc: 'Squeeze the junk out of an SVG file so it loads faster, and see how much smaller it got.',
+    descBn: 'SVG ফাইলের বাড়তি অংশ চেপে ছোট করুন যাতে দ্রুত খোলে, আর দেখুন কতটা ছোট হল।',
+    descHi: 'SVG फ़ाइल का फ़ालतू हिस्सा दबाकर छोटा करें ताकि जल्दी खुले, और देखें कितना छोटा हुआ।',
+    accept: '.svg,image/svg+xml', multiple: false,
+    warn: 'The shapes stay the same; only the writing inside the file gets tidier. Keep the original until you have opened the new one.',
+    fields: [],
+    async run({ files }) {
+      const f = files[0];
+      const text = await f.text();
+      if (!/<svg/i.test(text)) throw new Error('This file does not look like an SVG.');
+      const r = await E.optimiseSvg(text);
+      const blob = E.toBlob(new TextEncoder().encode(r.data), 'image/svg+xml');
+      const saved = r.before > 0 ? Math.round((1 - r.after / r.before) * 100) : 0;
+      return [out(E.baseName(f.name) + '-small.svg', blob, E.fmtKB(r.before) + ' to ' + E.fmtKB(r.after) + (saved > 0 ? ' (' + saved + '% smaller)' : '') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'ssh-keys', cat: 'dev', name: 'Make an SSH key', nameBn: 'SSH কী বানান', nameHi: 'SSH कुंजी बनाएँ',
+    desc: 'Make a fresh SSH key pair in this browser: a private key to keep and a public key to paste into a server or a Git host.',
+    descBn: 'এই ব্রাউজারেই নতুন SSH কী জোড়া বানান: গোপন কী নিজের কাছে রাখুন, পাবলিক কী সার্ভার বা গিট সাইটে দিন।',
+    descHi: 'इसी ब्राउज़र में नई SSH कुंजी जोड़ी बनाएँ: निजी कुंजी अपने पास रखें, सार्वजनिक कुंजी सर्वर या गिट साइट पर डालें।',
+    accept: '', multiple: false, noFiles: true,
+    warn: 'The key is made inside this page and never sent anywhere. Save the private key somewhere safe; anyone who has it can log in as you.',
+    fields: [
+      { name: 'kind', label: 'Kind of key', type: 'select', wide: true, value: 'ed25519', options: [
+        { v: 'ed25519', label: 'Ed25519 (modern, short, the usual choice)' },
+        { v: 'rsa-2048', label: 'RSA 2048 (for old servers)' },
+        { v: 'rsa-4096', label: 'RSA 4096 (slower, very compatible)' },
+      ] },
+      { name: 'comment', label: 'Label for the key (optional)', type: 'text', placeholder: 'for example arindam@laptop' },
+    ],
+    async run({ opts, log }) {
+      const kind = opts.kind || 'ed25519';
+      const comment = String(opts.comment || '').trim();
+      if (log) log('Making the key…');
+      const r = kind === 'ed25519' ? await E.ed25519Keys(comment) : await E.rsaKeys(Number(kind.split('-')[1]), comment);
+      const pub = E.toBlob(new TextEncoder().encode(r.publicKey + '\n'), 'text/plain');
+      const priv = E.toBlob(new TextEncoder().encode(r.privateKey), 'application/octet-stream');
+      return [
+        out('id_' + r.type + '.pub', pub, 'the public key, paste this into the server'),
+        out('id_' + r.type, priv, 'the private key, keep this file safe'),
+      ];
+    },
+  },
+  {
+    slug: 'pdf-to-html', cat: 'pdf', name: 'Turn a PDF into a web page', nameBn: 'PDF থেকে ওয়েব পেজ', nameHi: 'PDF से वेब पेज',
+    desc: 'Pull the words out of a PDF into a plain HTML page, one paragraph after another, ready to put on a site.',
+    descBn: 'PDF-এর লেখা টেনে সরল HTML পেজে আনুন, এক প্যারাগ্রাফের পর আরেক, সাইটে বসানোর জন্য তৈরি।',
+    descHi: 'PDF का लिखा हुआ सादे HTML पेज में निकालें, एक पैराग्राफ़ के बाद दूसरा, साइट पर लगाने के लिए तैयार।',
+    accept: 'application/pdf', multiple: false,
+    warn: 'This keeps the words and the reading order, not the layout. Pictures, columns and tables come out as plain text.',
+    fields: [],
+    async run({ files }) {
+      const f = files[0];
+      const r = await E.pdfToHtml(await E.toBytes(f));
+      const blob = E.toBlob(new TextEncoder().encode(r.html), 'text/html');
+      return [out(E.baseName(f.name) + '.html', blob, r.pages + (r.pages === 1 ? ' page' : ' pages') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'pdf-note', cat: 'pdf', name: 'Add a note to a PDF', nameBn: 'PDF-এ নোট যোগ করুন', nameHi: 'PDF में नोट जोड़ें',
+    desc: 'Type a line and put it on any page, in any corner, so a form goes back with your remark on it.',
+    descBn: 'এক লাইন লিখে যেকোনো পাতার যেকোনো কোণে বসান, যাতে ফর্ম আপনার মন্তব্যসহ ফেরত যায়।',
+    descHi: 'एक पंक्ति लिखकर किसी भी पन्ने के किसी भी कोने में लगाएँ, ताकि फ़ॉर्म आपकी टिप्पणी के साथ वापस जाए।',
+    accept: 'application/pdf', multiple: false,
+    warn: 'The note sits on top of the page as real text, so it can be selected and copied. The rest of the page is left as it was.',
+    fields: [
+      { name: 'text', label: 'The note', type: 'text', placeholder: 'for example Please check page 2' },
+      { name: 'page', label: 'Which page', type: 'number', value: 1 },
+      { name: 'where', label: 'Where on the page', type: 'select', value: 'top-left', options: [
+        { v: 'top-left', label: 'Top left' }, { v: 'top-right', label: 'Top right' },
+        { v: 'bottom-left', label: 'Bottom left' }, { v: 'bottom-right', label: 'Bottom right' },
+      ] },
+      { name: 'size', label: 'Text size', type: 'number', value: 16 },
+      { name: 'colour', label: 'Colour', type: 'color', value: '#c0392b' },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const r = await E.annotatePdf(await E.toBytes(f), {
+        text: opts.text, size: Number(opts.size) || 16, colour: opts.colour || '#111111',
+        page: Number(opts.page) || 1, where: opts.where || 'top-left',
+      });
+      const blob = E.toBlob(r.bytes, 'application/pdf');
+      return [out(E.baseName(f.name) + '-noted.pdf', blob, 'note on page ' + r.onPage + ' of ' + r.pages + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
     slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
     desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
     descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',

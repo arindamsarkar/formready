@@ -6523,3 +6523,174 @@ export async function videoSound(file) {
   const buf = await decodeAudioFile(file);
   return { bytes: audioToWav(buf), seconds: buf.duration, rate: buf.sampleRate, channels: buf.numberOfChannels };
 }
+
+/* ---------- B30: svg, ssh keys, pdf to html, pdf notes ---------- */
+let SVGO_LIB = null;
+async function svgoLib() { if (!SVGO_LIB) SVGO_LIB = await import('../vendor/svgo.browser.js'); return SVGO_LIB; }
+
+export async function optimiseSvg(text) {
+  const m = await svgoLib();
+  const opts = { multipass: true, floatPrecision: 2 };
+  let res = null;
+  try { res = m.optimize(text, opts); }
+  catch (e) {
+    const tidy = text.replace(/<metadata[\s\S]*?<\/metadata>/gi, '').replace(/<rdf:RDF[\s\S]*?<\/rdf:RDF>/gi, '');
+    try { res = m.optimize(tidy, opts); }
+    catch (e2) { throw new Error('This SVG cannot be read (' + String(e2.message || e2).slice(0, 90) + '). Open it in a vector editor and save it again.'); }
+  }
+  if (!res || !res.data) throw new Error('This does not look like SVG I can read.');
+  return { data: res.data, before: text.length, after: res.data.length };
+}
+
+let ED_LIB = null;
+async function edLib() {
+  if (!ED_LIB) {
+    ED_LIB = await import('../vendor/ed25519.js');
+    if (ED_LIB.hashes) ED_LIB.hashes.sha512 = async (msg) => new Uint8Array(await crypto.subtle.digest('SHA-512', msg));
+  }
+  return ED_LIB;
+}
+
+const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0); return b; };
+function sshString(v) {
+  const s = v instanceof Uint8Array ? v : new TextEncoder().encode(String(v));
+  const out = new Uint8Array(4 + s.length);
+  out.set(u32(s.length), 0); out.set(s, 4);
+  return out;
+}
+function sshJoin(list) {
+  const n = list.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const b of list) { out.set(b, o); o += b.length; }
+  return out;
+}
+function b64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
+function wrapB64(text, width = 70) {
+  const lines = [];
+  for (let i = 0; i < text.length; i += width) lines.push(text.slice(i, i + width));
+  return lines.join('\n');
+}
+function sshPrivateFile(sections, pubBlob, comment) {
+  const check = crypto.getRandomValues(new Uint8Array(4));
+  let body = sshJoin([check, check, ...sections, sshString(comment)]);
+  const pad = (8 - (body.length % 8)) % 8;
+  if (pad) {
+    const p = new Uint8Array(pad);
+    for (let i = 0; i < pad; i++) p[i] = i + 1;
+    body = sshJoin([body, p]);
+  }
+  const magic = new TextEncoder().encode('openssh-key-v1\0');
+  const file = sshJoin([magic, sshString('none'), sshString('none'), sshString(''), u32(1), sshString(pubBlob), sshString(body)]);
+  const b = b64(file);
+  return '-----BEGIN OPENSSH PRIVATE KEY-----\n' + wrapB64(b) + '\n-----END OPENSSH PRIVATE KEY-----\n';
+}
+
+export async function ed25519Keys(comment = '') {
+  const ed = await edLib();
+  const pair = ed.keygenAsync ? await ed.keygenAsync() : ed.keygen();
+  const priv = pair.secretKey, pub = pair.publicKey;
+  const pubBlob = sshJoin([sshString('ssh-ed25519'), sshString(pub)]);
+  const sections = [sshString('ssh-ed25519'), sshString(pub), sshString(sshJoin([priv, pub]))];
+  const privFile = sshPrivateFile(sections, pubBlob, comment);
+  return { publicKey: 'ssh-ed25519 ' + b64(pubBlob) + (comment ? ' ' + comment : ''), privateKey: privFile, type: 'ed25519' };
+}
+
+function derLen(n) {
+  if (n < 0x80) return new Uint8Array([n]);
+  const bytes = [];
+  let v = n;
+  while (v > 0) { bytes.unshift(v & 0xff); v >>= 8; }
+  return new Uint8Array([0x80 | bytes.length, ...bytes]);
+}
+function derInt(bytes) {
+  let i = 0;
+  while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  let v = bytes.slice(i);
+  if (v[0] & 0x80) v = sshJoin([new Uint8Array([0]), v]);
+  return sshJoin([new Uint8Array([0x02]), derLen(v.length), v]);
+}
+function derSeq(list) {
+  const body = joinBytes(list);
+  return sshJoin([new Uint8Array([0x30]), derLen(body.length), body]);
+}
+function mpint(bytes) {
+  let b = bytes;
+  let i = 0;
+  while (i < b.length - 1 && b[i] === 0) i++;
+  b = b.slice(i);
+  if (b[0] & 0x80) b = sshJoin([new Uint8Array([0]), b]);
+  return sshString(b);
+}
+
+function fromB64Url(s) {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+}
+
+export async function rsaKeys(bits = 2048, comment = '') {
+  const kp = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: bits, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const n = fromB64Url(jwk.n), e = fromB64Url(jwk.e), d = fromB64Url(jwk.d);
+  const p = fromB64Url(jwk.p), q = fromB64Url(jwk.q), dp = fromB64Url(jwk.dp), dq = fromB64Url(jwk.dq), qi = fromB64Url(jwk.qi);
+  const pubBlob = sshJoin([sshString('ssh-rsa'), mpint(e), mpint(n)]);
+  const sections = [sshString('ssh-rsa'), mpint(n), mpint(e), mpint(d), mpint(qi), mpint(p), mpint(q)];
+  const privFile = sshPrivateFile(sections, pubBlob, comment);
+  return { publicKey: 'ssh-rsa ' + b64(pubBlob) + (comment ? ' ' + comment : ''), privateKey: privFile, type: 'rsa-' + bits };
+}
+
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+export async function pdfToHtml(bytes) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const pages = [];
+  for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
+    const page = await doc.getPage(n);
+    const content = await page.getTextContent();
+    let html = '', line = '';
+    for (const it of content.items) {
+      if (it.str) line += it.str;
+      if (it.hasEOL) { if (line.trim()) html += '<p>' + escHtml(line.trim()) + '</p>\n'; line = ''; }
+    }
+    if (line.trim()) html += '<p>' + escHtml(line.trim()) + '</p>\n';
+    pages.push('<h2>Page ' + n + '</h2>\n' + (html || '<p class="empty">No words found on this page.</p>'));
+  }
+  await doc.destroy();
+  const head = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>From a PDF</title>'
+    + '<style>body{font:16px/1.6 system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;color:#1c2024}'
+    + 'h1{font-size:1.5rem}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:1px;color:#73838a;margin-top:2rem}'
+    + '.empty{color:#73838a}</style></head><body>\n<h1>Text from the PDF</h1>\n';
+  return { html: head + pages.join('\n') + '\n</body></html>\n', pages: doc.numPages };
+}
+
+export async function annotatePdf(bytes, { text = '', size = 18, colour = '#111111', page = 1, where = 'top-left' } = {}) {
+  const clean = String(text || '').trim();
+  if (!clean) throw new Error('Type the note you want to add.');
+  const doc = await L.PDFDocument.load(bytes);
+  const pages = doc.getPages();
+  const idx = Math.min(Math.max(1, page), pages.length) - 1;
+  const pg = pages[idx];
+  const { width, height } = pg.getSize();
+  const fs = Math.max(6, Math.min(72, Number(size) || 18));
+  const lines = clean.split('\n').slice(0, 20);
+  const rgb = [parseInt(colour.slice(1, 3), 16) / 255, parseInt(colour.slice(3, 5), 16) / 255, parseInt(colour.slice(5, 7), 16) / 255];
+  const margin = 36;
+  const font = await doc.embedFont(L.StandardFonts.Helvetica);
+  const blockH = lines.length * fs * 1.25;
+  const top = where.startsWith('top');
+  const right = where.endsWith('right');
+  let y = top ? height - margin - fs : margin + blockH - fs;
+  for (const line of lines) {
+    const w = font.widthOfTextAtSize(line, fs);
+    const x = right ? Math.max(margin, width - margin - w) : margin;
+    pg.drawText(line, { x, y, size: fs, font, color: L.rgb(rgb[0], rgb[1], rgb[2]) });
+    y -= fs * 1.25;
+  }
+  const out = await doc.save();
+  return { bytes: out, pages: pages.length, onPage: idx + 1 };
+}
+
