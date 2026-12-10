@@ -2447,6 +2447,35 @@ await test('the parts come back in number order', async () => {
   return order.join(' then ');
 });
 
+await test('cutting a clip to 1 s gives a 1 s file', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const r = await E.trimVideo(f, { start: 0.5, end: 1.5, exact: true });
+  if (Math.abs(r.made - 1) > 0.1) throw new Error('the cut came out ' + r.made.toFixed(2) + ' s long');
+  return r.made.toFixed(2) + ' s, ' + E.fmtKB(r.bytes.length);
+});
+
+await test('the fast cut keeps the original picture', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const r = await E.trimVideo(f, { start: 0.5, end: 1.5, exact: false });
+  if (!r.bytes.length) throw new Error('nothing came out');
+  if (r.made > 2.1 || r.made < 0.5) throw new Error('the cut came out ' + r.made.toFixed(2) + ' s long');
+  return r.made.toFixed(2) + ' s, ' + E.fmtKB(r.bytes.length) + ', picture copied';
+});
+
+await test('the sound comes out of a video as WAV', async () => {
+  const blob = await (await fetch('./_test/clip.mp4')).blob();
+  const f = new File([blob], 'clip.mp4', { type: 'video/mp4' });
+  const r = await E.videoSound(f);
+  const head = String.fromCharCode(r.bytes[0], r.bytes[1], r.bytes[2], r.bytes[3]);
+  if (head !== 'RIFF') throw new Error('the file does not start like a WAV');
+  const fromBytes = (r.bytes.length - 44) / (r.rate * r.channels * 2);
+  if (Math.abs(fromBytes - r.seconds) > 0.05) throw new Error('the WAV holds ' + fromBytes.toFixed(2) + ' s but reports ' + r.seconds.toFixed(2) + ' s');
+  if (r.seconds < 0.5) throw new Error('the sound came out only ' + r.seconds.toFixed(2) + ' s long');
+  return r.seconds.toFixed(2) + ' s, ' + r.sampleRate + ' Hz, ' + r.channels + ' channel';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

@@ -6246,3 +6246,70 @@ export function partOrder(names) {
   };
   return [...names].sort((a, b) => num(a) - num(b));
 }
+
+/* ---------- video (B27) ---------- */
+let MB_LIB = null;
+async function mbLib() {
+  if (!MB_LIB) MB_LIB = await import('../vendor/mediabunny.min.mjs');
+  return MB_LIB;
+}
+
+export async function videoMeta(file) {
+  const M = await mbLib();
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  try {
+    const duration = await input.computeDuration();
+    const tracks = await input.getTracks();
+    const v = tracks.find((t) => t.type === 'video');
+    const a = tracks.find((t) => t.type === 'audio');
+    return {
+      duration,
+      width: v ? await v.getDisplayWidth() : 0,
+      height: v ? await v.getDisplayHeight() : 0,
+      hasVideo: !!v,
+      hasAudio: !!a,
+    };
+  } finally { try { await input.dispose(); } catch (e) {} }
+}
+
+export async function bytesDuration(bytes, type) {
+  const M = await mbLib();
+  const blob = new Blob([bytes], { type: type || 'video/mp4' });
+  const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
+  try { return await input.computeDuration(); } finally { try { await input.dispose(); } catch (e) {} }
+}
+
+export async function trimVideo(file, { start = 0, end = null, exact = false, onProgress = null } = {}) {
+  const M = await mbLib();
+  const info = await videoMeta(file);
+  const s = Math.max(0, Math.min(start, Math.max(0, info.duration - 0.05)));
+  const e = end == null || !isFinite(end) ? info.duration : Math.min(end, info.duration);
+  if (!(e > s + 0.02)) throw new Error('The end has to come after the start.');
+  const webm = /\.webm$/i.test(file.name || '') || /webm/i.test(file.type || '');
+  const format = webm ? new M.WebMOutputFormat() : new M.Mp4OutputFormat();
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  const output = new M.Output({ format, target: new M.BufferTarget() });
+  try {
+    const conv = await M.Conversion.init({
+      input, output, trim: { start: s, end: e },
+      ...(exact ? { video: { forceTranscode: true } } : { copy: { trim: 'expand' } }),
+    });
+    if (!conv.isValid) {
+      const why = (conv.discardedTracks || []).map((d) => d.reason).filter(Boolean).join(', ');
+      throw new Error('This video cannot be cut as it is' + (why ? ' (' + why + ')' : '') + '.');
+    }
+    if (onProgress) conv.onProgress = (p) => onProgress(Math.max(0, Math.min(1, p)));
+    await conv.execute();
+    const bytes = new Uint8Array(output.target.buffer);
+    if (!bytes.length) throw new Error('Nothing came out of the cut. Try a different range.');
+    const type = webm ? 'video/webm' : 'video/mp4';
+    let made = e - s;
+    try { made = await bytesDuration(bytes, type); } catch (err) {}
+    return { bytes, type, start: s, end: e, total: info.duration, made, copied: !exact };
+  } finally { try { await input.dispose(); } catch (e) {} }
+}
+
+export async function videoSound(file) {
+  const buf = await decodeAudioFile(file);
+  return { bytes: audioToWav(buf), seconds: buf.duration, rate: buf.sampleRate, channels: buf.numberOfChannels };
+}

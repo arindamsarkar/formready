@@ -3221,6 +3221,53 @@ export const tools = [
     },
   },
   {
+    slug: 'video-trim', cat: 'media', name: 'Cut a piece out of a video', nameBn: 'ভিডিওর একটা অংশ কেটে নিন', nameHi: 'वीडियो का एक हिस्सा काटें',
+    desc: 'Give a start and an end and keep only that part. The picture is copied frame for frame, so it stays as sharp as the original and the cut is quick.',
+    descBn: 'শুরু আর শেষ দিন, শুধু সেই অংশটা রাখুন। ছবি ফ্রেম ধরে ধরে কপি হয়, তাই ঝাপসা হয় না আর কাজও দ্রুত।',
+    descHi: 'शुरुआत और अंत दें, सिर्फ़ वही हिस्सा रखें। तस्वीर फ़्रेम दर फ़्रेम कॉपी होती है, इसलिए धुँधली नहीं होती और काम तेज़ है।',
+    accept: 'video/*', multiple: false,
+    warn: 'The cut lands on the nearest frame, so it can be a fraction of a second off. A long video takes a little while. Nothing is uploaded.',
+    fields: [
+      { name: 'start', label: 'Start at (seconds)', type: 'number', value: 0 },
+      { name: 'end', label: 'End at (seconds, blank means the end)', type: 'text', placeholder: 'leave blank to go to the end' },
+      { name: 'exact', label: 'How exact', type: 'select', wide: true, value: 'fast', options: [
+        { v: 'fast', label: 'Fast and untouched (the cut may run a little long)' },
+        { v: 'exact', label: 'Exact to the frame (the picture is re-encoded once)' },
+      ] },
+    ],
+    async run({ files, opts, log }) {
+      const f = files[0];
+      const s = Math.max(0, Number(opts.start) || 0);
+      const raw = String(opts.end == null ? '' : opts.end).trim();
+      const e = raw === '' ? null : Number(raw);
+      if (e != null && !(e > s)) throw new Error('The end has to come after the start.');
+      const exact = (opts.exact || 'fast') === 'exact';
+      const r = await E.trimVideo(f, { start: s, end: e, exact, onProgress: (p) => log && log((exact ? 'Cutting and re-encoding… ' : 'Cutting the video… ') + Math.round(p * 100) + '%') });
+      const ext = r.type === 'video/webm' ? 'webm' : 'mp4';
+      const blob = E.toBlob(r.bytes, r.type);
+      const asked = (r.end - r.start).toFixed(2);
+      const got = r.made.toFixed(2);
+      const note = (Math.abs(r.made - (r.end - r.start)) < 0.06 ? asked + ' s' : got + ' s (you asked for ' + asked + ' s, the cut landed on the nearest frame)')
+        + ' of the original ' + r.total.toFixed(2) + ' s · ' + E.fmtKB(blob.size);
+      return [out(E.baseName(f.name) + '-cut.' + ext, blob, note)];
+    },
+  },
+  {
+    slug: 'video-sound', cat: 'media', name: 'Take the sound out of a video', nameBn: 'ভিডিওর শব্দটা আলাদা করুন', nameHi: 'वीडियो की आवाज़ अलग निकालें',
+    desc: 'Pull the audio track out of a video as a WAV file you can edit, upload or transcribe.',
+    descBn: 'ভিডিওর অডিও ট্র্যাকটা WAV ফাইলে বার করুন, যা এডিট করা, আপলোড করা বা লেখায় বদলানো যায়।',
+    descHi: 'वीडियो का ऑडियो ट्रैक WAV फ़ाइल में निकालें, जिसे एडिट, अपलोड या ट्रांसक्राइब किया जा सके।',
+    accept: 'video/*', multiple: false,
+    warn: 'The sound comes out as WAV, which is uncompressed, so the file is bigger than the video was. Nothing is uploaded.',
+    fields: [],
+    async run({ files }) {
+      const f = files[0];
+      const r = await E.videoSound(f);
+      const blob = E.toBlob(r.bytes, 'audio/wav');
+      return [out(E.baseName(f.name) + '.wav', blob, r.seconds.toFixed(2) + ' s · ' + r.rate + ' Hz · ' + r.channels + ' channel' + (r.channels === 1 ? '' : 's') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
     slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
     desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
     descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',
