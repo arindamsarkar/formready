@@ -6528,6 +6528,67 @@ export async function videoSound(file) {
 let SVGO_LIB = null;
 async function svgoLib() { if (!SVGO_LIB) SVGO_LIB = await import('../vendor/svgo.browser.js'); return SVGO_LIB; }
 
+let mammothMod = null;
+async function mammothLib() {
+  if (!mammothMod) {
+    await import('../vendor/mammoth.browser.js');
+    mammothMod = globalThis.mammoth;
+  }
+  if (!mammothMod) throw new Error('The Word reader did not load. Reload the page and try again.');
+  return mammothMod;
+}
+
+const DOCX_STYLE = 'body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1c1c1c}' +
+  'h1,h2,h3,h4{font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.25;margin:1.6rem 0 .5rem}' +
+  'h1{font-size:1.7rem}h2{font-size:1.35rem}h3{font-size:1.15rem}' +
+  'p{margin:.6rem 0}ul,ol{margin:.6rem 0 .6rem 1.4rem}' +
+  'table{border-collapse:collapse;width:100%;margin:1rem 0}td,th{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}' +
+  'img{max-width:100%;height:auto}blockquote{border-left:3px solid #087f70;margin:1rem 0;padding:.2rem 0 .2rem 1rem;color:#444}' +
+  '.title{font-size:1.9rem;margin-bottom:.2rem}.subtitle{color:#555;margin-top:0}' +
+  '@media print{body{max-width:none;margin:0;padding:0}}';
+
+export async function docxToHtml(file, { title = 'Word document' } = {}) {
+  const m = await mammothLib();
+  const arrayBuffer = await file.arrayBuffer();
+  let res;
+  try {
+    res = await m.convertToHtml({ arrayBuffer }, {
+      includeDefaultStyleMap: true,
+      styleMap: [
+        "p[style-name='Title'] => h1.title:fresh",
+        "p[style-name='Subtitle'] => p.subtitle:fresh",
+        "p[style-name='Heading 1'] => h1:fresh",
+        "p[style-name='Heading 2'] => h2:fresh",
+        "p[style-name='Heading 3'] => h3:fresh",
+        "p[style-name='Quote'] => blockquote:fresh",
+      ],
+    });
+  } catch (e) {
+    throw new Error('That file could not be read as a Word document. Save it as .docx and try again.');
+  }
+  const body = String((res && res.value) || '').trim();
+  if (!body) throw new Error('There was no text in that document.');
+  const text = body
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|h[1-6]|li|tr|blockquote|div)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, '\n\n').trim();
+  const safeTitle = String(title).replace(/[<>&]/g, ' ');
+  const html = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2016%2016%22%3E%3Crect%20width=%2216%22%20height=%2216%22%20rx=%223%22%20fill=%22%23087f70%22/%3E%3C/svg%3E">\n<title>' +
+    safeTitle + '</title>\n<style>' + DOCX_STYLE + '</style>\n</head>\n<body>\n' + body + '\n</body>\n</html>\n';
+  const warnings = ((res && res.messages) || []).filter((x) => x && (x.type === 'error' || x.type === 'warning')).map((x) => String(x.message)).slice(0, 4);
+  return {
+    html, text,
+    words: text.split(/\s+/).filter(Boolean).length,
+    headings: (body.match(/<h[1-6][\s>]/gi) || []).length,
+    images: (body.match(/<img[\s>]/gi) || []).length,
+    tables: (body.match(/<table[\s>]/gi) || []).length,
+    lists: (body.match(/<[uo]l[\s>]/gi) || []).length,
+    warnings,
+  };
+}
+
 let cryptLibMod = null;
 async function cryptLib() {
   if (!cryptLibMod) cryptLibMod = await import('../vendor/pdf-lib-crypt.esm.min.js');

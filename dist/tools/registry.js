@@ -3514,6 +3514,32 @@ export const tools = [
     },
   },
   {
+    slug: 'word-to-html', cat: 'files', name: 'Word file to clean HTML', nameBn: 'Word ফাইল থেকে পরিষ্কার HTML', nameHi: 'Word फ़ाइल से साफ़ HTML',
+    desc: 'The closest free thing to Word to PDF: turn a .docx into a tidy web page that keeps headings, bold, lists, tables and pictures. Open it and print to PDF if you need a PDF.',
+    descBn: 'Word to PDF-এর সবচেয়ে কাছের ফ্রি উপায়: .docx ফাইলকে পরিষ্কার ওয়েব পেজে বদলান, শিরোনাম, বোল্ড, তালিকা, টেবিল ও ছবি সহ। PDF দরকার হলে খুলে প্রিন্ট করুন।',
+    descHi: 'Word to PDF के सबसे क़रीब मुफ़्त तरीका: .docx को साफ़ वेब पेज में बदलें, शीर्षक, बोल्ड, सूची, टेबल और तस्वीरें साथ रहें। PDF चाहिए तो खोलकर प्रिंट करें।',
+    accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', multiple: false,
+    warn: 'It keeps the words, headings, bold and italic, lists, tables, links and pictures. It loses the exact page layout: fonts, margins, headers, footers and page breaks come out plain. For a PDF, open the file it gives you and use your browser print, then save as PDF.',
+    fields: [
+      { name: 'plain', label: 'Also give me a plain text copy', type: 'check' },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const base = E.baseName(f.name);
+      const r = await E.docxToHtml(f, { title: base });
+      const htmlBlob = E.toBlob(new TextEncoder().encode(r.html), 'text/html');
+      const bits = [];
+      if (r.headings) bits.push(r.headings + ' heading' + (r.headings === 1 ? '' : 's'));
+      if (r.tables) bits.push(r.tables + ' table' + (r.tables === 1 ? '' : 's'));
+      if (r.lists) bits.push(r.lists + ' list' + (r.lists === 1 ? '' : 's'));
+      if (r.images) bits.push(r.images + ' picture' + (r.images === 1 ? '' : 's'));
+      const note = (bits.length ? bits.join(', ') + ' · ' : '') + r.words + ' words · ' + E.fmtKB(htmlBlob.size);
+      const results = [out(base + '.html', htmlBlob, note)];
+      if (opts.plain) results.push(out(base + '.txt', E.toBlob(new TextEncoder().encode(r.text + '\n'), 'text/plain'), r.words + ' words of plain text'));
+      return results;
+    },
+  },
+  {
     slug: 'pdf-lock', cat: 'pdf', name: 'Lock or unlock a PDF', nameBn: 'PDF লক বা আনলক করুন', nameHi: 'PDF लॉक या अनलॉक करें',
     desc: 'Put a password on a PDF, take one off, or mark it so reader apps skip printing and copying.',
     descBn: 'PDF-এ পাসওয়ার্ড দিন, সরান, বা সবাই খুলতে পারলেও ছাপা ও কপি বন্ধ করুন।',
@@ -3535,12 +3561,15 @@ export const tools = [
       const f = files[0];
       const r = await E.lockPdf(await E.toBytes(f), {
         mode: opts.mode || 'lock', openPassword: opts.newPass || '', oldPassword: opts.oldPass || '',
-        allowPrinting: opts.allowPrint === 'yes', allowCopying: opts.allowCopy === 'yes',
+        allowPrinting: !!opts.allowPrint, allowCopying: !!opts.allowCopy,
       });
       const blob = E.toBlob(r.bytes, 'application/pdf');
       const base = E.baseName(f.name);
       if (r.mode === 'unlock') return [out(base + '-no-password.pdf', blob, 'password gone, ' + r.pages + ' pages · ' + E.fmtKB(blob.size))];
-      if (r.mode === 'restrict') return [out(base + '-restricted.pdf', blob, 'opens for everyone, reader apps asked not to print or copy · ' + E.fmtKB(blob.size))];
+      if (r.mode === 'restrict') {
+        const bits = [opts.allowPrint ? 'printing allowed' : 'printing off', opts.allowCopy ? 'copying allowed' : 'copying off'];
+        return [out(base + '-restricted.pdf', blob, 'opens for everyone, ' + bits.join(', ') + ' · ' + E.fmtKB(blob.size))];
+      }
       return [out(base + '-locked.pdf', blob, 'asks for the password to open · ' + E.fmtKB(blob.size))];
     },
   },

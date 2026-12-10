@@ -2549,6 +2549,32 @@ await test('raising a tone 12 semitones doubles its pitch', async () => {
   return 'pitch ' + f + ' Hz, length kept';
 });
 
+await test('a Word file turns into clean HTML with its parts kept', async () => {
+  const enc = new TextEncoder();
+  const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    '<w:p><w:r><w:t>Marksheet note</w:t></w:r></w:p>' +
+    '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold line</w:t></w:r></w:p>' +
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Cell B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+    '</w:body></w:document>';
+  const ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+  const bytes = E.zipFiles([
+    { name: '[Content_Types].xml', bytes: enc.encode(ct) },
+    { name: '_rels/.rels', bytes: enc.encode(rels) },
+    { name: 'word/document.xml', bytes: enc.encode(doc) },
+  ]);
+  const file = new File([bytes], 'note.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  const r = await E.docxToHtml(file, { title: 'note' });
+  if (!/Marksheet note/.test(r.html)) throw new Error('the words did not come through');
+  if (!/<strong>Bold line<\/strong>/.test(r.html)) throw new Error('bold did not survive');
+  if (!/<table>/.test(r.html) || !/Cell A/.test(r.html)) throw new Error('the table did not survive');
+  if (!/<!doctype html>/i.test(r.html)) throw new Error('that is not a web page');
+  if (r.words < 4) throw new Error('only counted ' + r.words + ' words');
+  if (!/Marksheet note/.test(r.text)) throw new Error('the plain text copy is empty');
+  return r.words + ' words, ' + r.tables + ' table, bold kept';
+});
+
 await test('a locked PDF refuses to open without its password', async () => {
   const doc = await L.PDFDocument.create();
   doc.addPage([300, 200]);
