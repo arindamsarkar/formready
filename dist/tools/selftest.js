@@ -2508,6 +2508,47 @@ await test('making a video smaller really is smaller', async () => {
   return E.fmtKB(f.size) + ' to ' + E.fmtKB(r.bytes.length) + ' at ' + r.made.width + 'x' + r.made.height;
 });
 
+function toneBuffer(seconds, freq, rate = 44100) {
+  const n = Math.round(seconds * rate);
+  const buf = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: rate });
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = 0.5 * Math.sin(2 * Math.PI * freq * i / rate);
+  return buf;
+}
+
+function loudestFreq(buf, from = 200, to = 900) {
+  const d = buf.getChannelData(0), rate = buf.sampleRate;
+  const n = Math.min(d.length, Math.round(0.4 * rate));
+  let best = 0, bestMag = -1;
+  for (let f = from; f <= to; f++) {
+    let re = 0, im = 0;
+    const w = 2 * Math.PI * f / rate;
+    for (let i = 0; i < n; i++) { re += d[i] * Math.cos(w * i); im += d[i] * Math.sin(w * i); }
+    const mag = re * re + im * im;
+    if (mag > bestMag) { bestMag = mag; best = f; }
+  }
+  return best;
+}
+
+await test('speeding a tone up keeps its pitch and shortens it', async () => {
+  const buf = toneBuffer(1, 440);
+  const fast = E.changeTempo(buf, 1.25);
+  const len = fast.length / buf.length;
+  if (Math.abs(len - 0.8) > 0.02) throw new Error('it came out ' + len.toFixed(3) + ' of the length');
+  const f = loudestFreq(fast);
+  if (Math.abs(f - 440) > 12) throw new Error('the pitch moved to ' + f + ' Hz');
+  return 'length ' + len.toFixed(2) + 'x, pitch ' + f + ' Hz';
+});
+
+await test('raising a tone 12 semitones doubles its pitch', async () => {
+  const buf = toneBuffer(1, 440);
+  const up = E.shiftPitch(buf, 12);
+  if (Math.abs(up.length - buf.length) > 200) throw new Error('the length changed to ' + up.length);
+  const f = loudestFreq(up, 700, 1000);
+  if (Math.abs(f - 880) > 20) throw new Error('the pitch came out ' + f + ' Hz');
+  return 'pitch ' + f + ' Hz, length kept';
+});
+
 const failed = out.filter((r) => !r.ok).length;
 document.querySelector('#summary').textContent = out.length + ' tests · ' + (out.length - failed) + ' passed · ' + failed + ' failed';
 document.querySelector('#summary').className = failed ? 'fail' : 'pass';

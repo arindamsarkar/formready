@@ -6342,6 +6342,183 @@ export async function transformVideo(file, { rotate = 0, flip = false, crop = nu
   } finally { try { await input.dispose(); } catch (e) {} }
 }
 
+export async function joinVideos(files, { onProgress = null } = {}) {
+  const M = await mbLib();
+  const parts = [];
+  for (const f of files) {
+    const input = new M.Input({ source: new M.BlobSource(f), formats: M.ALL_FORMATS });
+    const tracks = await input.getTracks();
+    const v = tracks.find((t) => t.type === 'video');
+    if (!v) throw new Error('One of the files has no picture in it: ' + f.name);
+    parts.push({ input, v, a: tracks.find((t) => t.type === 'audio'), duration: await input.computeDuration() });
+  }
+  const codec = parts[0].v.codec;
+  if (parts.some((p) => p.v.codec !== codec)) throw new Error('All the videos have to use the same picture format. Convert the odd one out first.');
+  const withAudio = parts.every((p) => p.a);
+  const aCodec = withAudio ? parts[0].a.codec : null;
+  if (withAudio && parts.some((p) => p.a.codec !== aCodec)) throw new Error('All the videos have to use the same sound format. Convert the odd one out first.');
+  const output = new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
+  const vs = new M.EncodedVideoPacketSource(codec);
+  output.addVideoTrack(vs, { decoderConfig: await parts[0].v.getDecoderConfig() });
+  let as = null;
+  if (withAudio) {
+    as = new M.EncodedAudioPacketSource(aCodec);
+    output.addAudioTrack(as, { decoderConfig: await parts[0].a.getDecoderConfig() });
+  }
+  try {
+    await output.start();
+    let offset = 0, done = 0;
+    const total = parts.reduce((n, p) => n + p.duration, 0);
+    for (const part of parts) {
+      const vsink = new M.EncodedPacketSink(part.v);
+      const first = await vsink.getFirstPacket();
+      const base = first ? first.timestamp : 0;
+      let lastV = offset;
+      for await (const pkt of vsink.packets()) {
+        const ts = Math.max(offset, pkt.timestamp - base + offset);
+        await vs.add(pkt.clone({ timestamp: ts }));
+        lastV = Math.max(lastV, ts + (pkt.duration || 0));
+        if (onProgress) { done += pkt.duration || 0; onProgress(Math.min(0.98, done / Math.max(total, 0.01))); }
+      }
+      if (as) {
+        for await (const pkt of new M.EncodedPacketSink(part.a).packets()) {
+          await as.add(pkt.clone({ timestamp: Math.max(offset, pkt.timestamp - base + offset) }));
+        }
+      }
+      offset = lastV + 0.001;
+    }
+    await output.finalize();
+    const bytes = new Uint8Array(output.target.buffer);
+    if (!bytes.length) throw new Error('Nothing came out of the join.');
+    let made = null;
+    try { made = await videoMeta(new Blob([bytes], { type: 'video/mp4' })); } catch (e) {}
+    return { bytes, type: 'video/mp4', made, total };
+  } finally { for (const p of parts) { try { await p.input.dispose(); } catch (e) {} } }
+}
+
+/* ---------- sound stretching (B29) ---------- */
+function hann(n) { const w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)); return w; }
+
+function fft(re, im, inverse) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (inverse ? 2 : -2) * Math.PI / len;
+    const half = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < half; k++) {
+        const wr = Math.cos(ang * k), wi = Math.sin(ang * k);
+        const ur = re[i + k], ui = im[i + k];
+        const xr = re[i + k + half], xi = im[i + k + half];
+        const vr = xr * wr - xi * wi, vi = xr * wi + xi * wr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi;
+        re[i + k + half] = ur - vr; im[i + k + half] = ui - vi;
+      }
+    }
+  }
+  if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+
+function princarg(x) { return x - 2 * Math.PI * Math.round(x / (2 * Math.PI)); }
+
+function stretchChannels(chans, factor, sampleRate) {
+  const N = 1024, Ha = 256;
+  const Hs = Math.max(1, Math.round(Ha * factor));
+  const inLen = chans[0].length;
+  const outLen = Math.ceil(inLen * factor) + N;
+  const win = hann(N);
+  const out = chans.map(() => new Float32Array(outLen));
+  const wsum = new Float32Array(outLen);
+  for (let c = 0; c < chans.length; c++) {
+    const ch = chans[c];
+    const prev = new Float64Array(N), acc = new Float64Array(N);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    let inPos = 0, outPos = 0, first = true;
+    while (inPos + N <= inLen && outPos + N <= outLen) {
+      for (let i = 0; i < N; i++) { re[i] = ch[inPos + i] * win[i]; im[i] = 0; }
+      fft(re, im, false);
+      for (let k = 0; k <= N / 2; k++) {
+        const mag = Math.hypot(re[k], im[k]);
+        const ph = Math.atan2(im[k], re[k]);
+        if (first) acc[k] = ph;
+        else {
+          const expected = 2 * Math.PI * k * Ha / N;
+          const delta = princarg(ph - prev[k] - expected);
+          acc[k] += (expected + delta) * (Hs / Ha);
+        }
+        prev[k] = ph;
+        const cr = Math.cos(acc[k]) * mag, ci = Math.sin(acc[k]) * mag;
+        re[k] = cr; im[k] = ci;
+        if (k > 0 && k < N / 2) { re[N - k] = cr; im[N - k] = -ci; }
+      }
+      fft(re, im, true);
+      for (let i = 0; i < N; i++) {
+        out[c][outPos + i] += re[i] * win[i];
+        if (c === 0) wsum[outPos + i] += win[i] * win[i];
+      }
+      first = false;
+      inPos += Ha; outPos += Hs;
+    }
+  }
+  for (let c = 0; c < out.length; c++) {
+    const dst = out[c];
+    for (let i = 0; i < outLen; i++) if (wsum[i] > 1e-6) dst[i] /= wsum[i];
+  }
+  return out;
+}
+
+function resampleLinear(ch, ratio) {
+  const len = Math.max(1, Math.floor(ch.length / ratio));
+  const out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const x = i * ratio, i0 = Math.floor(x), f = x - i0;
+    out[i] = (ch[i0] || 0) * (1 - f) + (ch[Math.min(i0 + 1, ch.length - 1)] || 0) * f;
+  }
+  return out;
+}
+
+function bufferFrom(chans, sampleRate) {
+  const buf = new AudioBuffer({ length: chans[0].length, numberOfChannels: chans.length, sampleRate });
+  for (let c = 0; c < chans.length; c++) buf.copyToChannel(chans[c], c);
+  return buf;
+}
+
+function channelList(audioBuffer) {
+  const list = [];
+  for (let c = 0; c < audioBuffer.numberOfChannels; c++) list.push(audioBuffer.getChannelData(c));
+  return list;
+}
+
+function fitLength(chans, want) {
+  return chans.map((ch) => {
+    if (ch.length === want) return ch;
+    const out = new Float32Array(want);
+    out.set(ch.subarray(0, Math.min(ch.length, want)));
+    return out;
+  });
+}
+
+export function shiftPitch(audioBuffer, semitones) {
+  const ratio = Math.pow(2, semitones / 12);
+  if (Math.abs(semitones) < 0.01) return audioBuffer;
+  const moved = channelList(audioBuffer).map((ch) => resampleLinear(ch, ratio));
+  const back = fitLength(stretchChannels(moved, ratio, audioBuffer.sampleRate), audioBuffer.length);
+  return bufferFrom(back, audioBuffer.sampleRate);
+}
+
+export function changeTempo(audioBuffer, factor) {
+  if (!(factor > 0.05)) throw new Error('The speed has to be a positive number.');
+  if (Math.abs(factor - 1) < 0.01) return audioBuffer;
+  const want = Math.max(1, Math.round(audioBuffer.length / factor));
+  const stretched = fitLength(stretchChannels(channelList(audioBuffer), 1 / factor, audioBuffer.sampleRate), want);
+  return bufferFrom(stretched, audioBuffer.sampleRate);
+}
+
 export async function videoSound(file) {
   const buf = await decodeAudioFile(file);
   return { bytes: audioToWav(buf), seconds: buf.duration, rate: buf.sampleRate, channels: buf.numberOfChannels };

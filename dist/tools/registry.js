@@ -3368,6 +3368,64 @@ export const tools = [
     },
   },
   {
+    slug: 'video-join', cat: 'media', name: 'Join videos into one', nameBn: 'ভিডিও জুড়ে এক করুন', nameHi: 'वीडियो जोड़कर एक बनाएँ',
+    desc: 'Put several videos together into one file, in the order you add them. The picture is copied, not re-encoded.',
+    descBn: 'কয়েকটা ভিডিও একসাথে একটা ফাইলে জুড়ুন, যেভাবে যোগ করছেন সেই ক্রমে। ছবি কপি হয়, আবার এনকোড হয় না।',
+    descHi: 'कई वीडियो एक साथ एक फ़ाइल में जोड़ें, जिस क्रम में जोड़ें उसी में। तस्वीर कॉपी होती है, दोबारा एनकोड नहीं।',
+    accept: 'video/*', multiple: true,
+    warn: 'All the videos have to use the same picture and sound format, which phone videos usually do. If one does not fit, convert it first.',
+    fields: [],
+    async run({ files, log }) {
+      if (files.length < 2) throw new Error('Add at least two videos to join.');
+      const r = await E.joinVideos(files, { onProgress: (p) => log && log('Joining… ' + Math.round(p * 100) + '%') });
+      const blob = E.toBlob(r.bytes, r.type);
+      const made = r.made ? r.made.duration.toFixed(2) + ' s' : '';
+      return [out('joined.mp4', blob, files.length + ' videos' + (made ? ' · ' + made : '') + ' · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'audio-pitch', cat: 'media', name: 'Change the pitch of a sound', nameBn: 'শব্দের পিচ বদলান', nameHi: 'आवाज़ की पिच बदलें',
+    desc: 'Make a voice or a tone higher or lower without making it longer or shorter. Handy for a thin voice, a deep one, or matching a note.',
+    descBn: 'গলা বা সুরের পিচ উঁচু বা নিচু করুন, লম্বা বা ছোট না করে। সরু গলা, মোটা গলা, বা সুর মেলাতে কাজে লাগে।',
+    descHi: 'आवाज़ या सुर को ऊँचा या नीचा करें, लंबा या छोटा किए बिना। पतली आवाज़, गहरी आवाज़, या सुर मिलाने में काम आता है।',
+    accept: 'audio/*', multiple: false,
+    warn: 'Saved as WAV, which is uncompressed. Large shifts sound strained, as they do in any editor.',
+    fields: [
+      { name: 'semitones', label: 'How far (semitones, minus is lower)', type: 'number', value: 2 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const semis = Number(opts.semitones);
+      if (!isFinite(semis) || semis === 0) throw new Error('Say how many semitones up or down.');
+      if (Math.abs(semis) > 12) throw new Error('Keep it within 12 semitones each way.');
+      const buf = await E.decodeAudioFile(f);
+      const moved = E.shiftPitch(buf, semis);
+      const blob = E.toBlob(E.audioToWav(moved), 'audio/wav');
+      return [out(E.baseName(f.name) + (semis > 0 ? '-up' : '-down') + '.wav', blob, (semis > 0 ? '+' : '') + semis + ' semitones · ' + moved.duration.toFixed(2) + ' s · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
+    slug: 'audio-tempo', cat: 'media', name: 'Speed a sound up or slow it down', nameBn: 'শব্দ দ্রুত বা ধীর করুন', nameHi: 'आवाज़ तेज़ या धीमी करें',
+    desc: 'Change how long a recording takes without changing the pitch, so a voice keeps its natural tone when it is hurried along or stretched out.',
+    descBn: 'রেকর্ডিং কত সময় নেবে তা বদলান, পিচ না বদলে, যাতে তাড়াহুড়ো বা টেনে লম্বা করলেও গলার স্বাভাবিক সুর থাকে।',
+    descHi: 'रिकॉर्डिंग कितनी देर की है यह बदलें, पिच बदले बिना, ताकि जल्दी या खींचकर लंबा करने पर भी आवाज़ का स्वाभाविक सुर रहे।',
+    accept: 'audio/*', multiple: false,
+    warn: 'Saved as WAV, which is uncompressed. Big changes sound wobbly, as they do in any editor.',
+    fields: [
+      { name: 'speed', label: 'Speed (2 is twice as fast)', type: 'number', value: 1.25 },
+    ],
+    async run({ files, opts }) {
+      const f = files[0];
+      const speed = Number(opts.speed);
+      if (!isFinite(speed) || speed <= 0) throw new Error('The speed has to be a positive number.');
+      if (speed < 0.5 || speed > 2) throw new Error('Keep the speed between 0.5 and 2.');
+      const buf = await E.decodeAudioFile(f);
+      const moved = E.changeTempo(buf, speed);
+      const blob = E.toBlob(E.audioToWav(moved), 'audio/wav');
+      return [out(E.baseName(f.name) + '-' + String(speed).replace('.', '_') + 'x.wav', blob, buf.duration.toFixed(2) + ' s to ' + moved.duration.toFixed(2) + ' s · ' + E.fmtKB(blob.size))];
+    },
+  },
+  {
     slug: 'css-effects', cat: 'design', name: 'CSS effects', nameBn: 'CSS এফেক্ট', nameHi: 'CSS इफ़ेक्ट',
     desc: 'Get the CSS for a soft box shadow or a frosted glass panel, with a picture of how it will look.',
     descBn: 'নরম বক্স শ্যাডো বা কাচের মতো ঝাপসা প্যানেলের CSS পান, সঙ্গে কেমন দেখাবে তার ছবি।',
