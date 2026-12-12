@@ -1,6 +1,19 @@
-# FormReady (working name)
+# FormReady
 
-An open-source, browser-only batch file preparation tool. No installed app, account, document upload, or paid API required.
+Batch-resize photos, signatures, and PDFs to a file-size limit, entirely in your browser. No account, document upload, or paid API.
+
+[Open FormReady](https://arindamsarkar.github.io/formready/) · [Report a problem](https://github.com/arindamsarkar/formready/issues)
+
+![FormReady showing three successfully prepared synthetic files and the ready-file ZIP button](docs/screenshots/batch.webp)
+
+## Prepare a batch
+
+1. Choose your files or use **Try a sample batch** to practice.
+2. Check each file's group, limit, and optional image dimensions. Rename or switch the group for a signature if auto-detection guessed wrong.
+3. Select **Prepare all files**. The summary separates files ready to download from ones that need attention.
+4. Preview the ready files, then download them individually or as a ZIP. Fix any flagged rows and run the batch again as needed.
+
+Only files with a ready result are included in the ZIP. Check that the portal accepts the result before submitting.
 
 ## Run locally (Windows, macOS, Linux)
 
@@ -41,7 +54,7 @@ For another static host, use `npm ci && npm run build` as the build command and
 This is an MVP, not a guarantee of acceptance by any portal. Review readability and check the receiving website's rules. A size limit is strict (output is below, not equal to the limit). The UI flags impossible limits. Image-based PDF compression removes selectable text, links, forms and accessibility structure; it must be enabled explicitly. PDFs recognized as digitally signed are not rewritten. Encrypted/damaged PDFs are rejected. PDF rasterization is limited to 40 pages. Processing large batches can use substantial memory, especially on mobile. Core interface translations are initial drafts; advanced explanatory text and errors currently fall back to English. Manual cropping, saved presets, comprehensive localization and real-device compatibility testing remain planned.
 
 ## Contributing
-Please use synthetic files in issues and tests. Never commit personal documents or secrets. Translation contributions are welcome in dist/app.js. Vendor assets can be rebuilt with scripts/vendor.mjs. No telemetry or external processing services should be introduced without explicit user-facing consent.
+Please use synthetic files in issues and tests. Never commit personal documents or secrets. Translation contributions are welcome in dist/app.js. The new batch outcome currently has English, Bengali, and Hindi copy; other interfaces display an English fallback. Vendor assets can be rebuilt with scripts/vendor.mjs. No telemetry or external processing services should be introduced without explicit user-facing consent.
 
 ## License
 MIT for original project code. Third-party packages retain their own licenses in dist/vendor. FormReady is a temporary name pending rebranding.
