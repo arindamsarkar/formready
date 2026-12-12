@@ -1,0 +1,30 @@
+name: A tool or preset we should add
+description: Suggest a tool, or a verified exam or certificate preset
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is needed
+      description: The form, the portal, or the file problem you keep hitting.
+    validations:
+      required: true
+  - type: input
+    id: notice
+    attributes:
+      label: Official notice link
+      description: For a preset, the government or exam body page that states the rule. Presets are only added from an official document.
+  - type: textarea
+    id: rules
+    attributes:
+      label: The exact rules
+      description: Format, KB range, pixel size, and the clause or section. If a number is not published, say so.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Please confirm
+      options:
+        - label: The numbers above come from an official notice, not a coaching site or a blog.
+          required: true
+        - label: I understand a preset records the date it was checked and may need re-checking next cycle.
+          required: true

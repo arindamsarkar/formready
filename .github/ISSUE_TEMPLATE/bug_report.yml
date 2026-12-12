@@ -1,0 +1,46 @@
+name: Something is wrong
+description: A tool gave the wrong result, failed, or looked broken
+labels: [bug]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Which tool
+      placeholder: e.g. Compress PDF to KB, or the page URL
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The file type and size, the options you set, and the steps.
+      placeholder: A 3.9 MB A4 scan, Maximum KB 200, pressed Run.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Any message on screen, the downloaded file's size or page size, and a screenshot if you have one.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: e.g. Chrome 131 on Windows 11, or Safari on iPhone 13
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I have not attached a real personal document. I used a synthetic file or removed personal details.
+          required: true

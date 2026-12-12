@@ -14,6 +14,10 @@ Free browser tools for getting a file ready: 140 of them, all running inside you
 
 ![A tool page](docs/screenshots/tool-page.png)
 
+Every tool is laid out for a phone first: one column, 44px targets, no zoom when a field is focused.
+
+<img src="docs/screenshots/hub-phone.png" alt="The hub on a phone" width="360">
+
 ## Verified presets
 
 A preset is only added when a current official notice gives the numbers. Every preset carries the exam, the year, the clause it comes from, a link to the notice, the format, the KB range, the pixel size the portal expects, and the date the rule was last checked. In the app the preset shows all of it, so nobody has to trust a number they cannot see.
@@ -50,6 +54,8 @@ Open http://localhost:8080. On Windows use `py` instead of `python` if needed. D
 
 Open `/tools/selftest.html` after a build. It runs 217 checks in the browser against real files: image sizing, KB ranges, PDF page boxes, presets, ZIP round trips, text and code tools. Each row says pass or fail with the measured value, so a broken tool is visible without reading code.
 
+![Pictures pulled out of a PDF, one row each](docs/screenshots/extract-pictures.png)
+
 ![A preset that cannot reach its minimum, and says so](docs/screenshots/exam-preset.png)
 
 ## Deploy
@@ -63,6 +69,10 @@ The included `Deploy to GitHub Pages` workflow builds and publishes `dist` on ev
 - Very large files are limited by your device's memory, not by an arbitrary count.
 - The colouriser downloads a model the first time it is used, so that tool needs a connection once.
 - Presets are research, not a guarantee. The official notice always wins.
+
+## Contributing and security
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request, and [SECURITY.md](SECURITY.md) to report a problem privately. Presets are only accepted with a current official notice.
 
 ## Libraries
 
